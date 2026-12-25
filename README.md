@@ -125,6 +125,12 @@ These results apply to local mode, with test data the developer could inspect. T
 
 Use the Dockerfile on a host supporting long-lived HTTP responses. Set the public hostname in ALLOWED_HOSTS, configure a persistent PostgreSQL database and apply provider rate and spending limits. Use one app worker for this demo. Configure health checks at `/api/health`. Keep response buffering disabled for event streams. Run the smoke test and evaluator against the public origin. Verify in an incognito window and keep the service available through 31 January as required by the challenge.
 
+### Embedded previews
+
+If the browser blocks local storage, the app keeps login and voice settings in memory for the current page. Reloading starts a new guest session.
+
+For a 400 Invalid host header response behind a reverse proxy, check the Host header received by the app. Prefer forwarding the original public hostname. If the platform replaces it, add the verified proxy hostname to ALLOWED_HOSTS and the exact HTTPS preview origin to ALLOWED_ORIGINS. Restart the service and check both the homepage and /api/health. Keep host validation enabled.
+
 ### Automatic HTTPS with Caddy
 
 On a Docker host, point a public domain at the server, allow inbound TCP ports 80 and 443, and set `SITE_DOMAIN` to the hostname alone and `DATABASE_URL` to a persistent PostgreSQL URL in `.env`. Run `docker compose up -d --build`. Caddy manages certificates, forwards streaming traffic and permits same-origin microphone access. Compose sets the public URL and allowed host automatically. On a managed hosting platform with built-in HTTPS, use the Dockerfile directly and configure the environment variables on the platform.

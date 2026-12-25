@@ -1,10 +1,11 @@
+import { storage } from "./storage";
 import { useRef, useState, useEffect } from "react";
 
 export function useVoice(text, type, toast) {
   const current = useRef(null),
     [listening, setListening] = useState(false);
   const [voice, setVoice] = useState(
-    () => localStorage.getItem("genie-read") === "yes",
+    () => storage.getItem("genie-read") === "yes",
   );
   const [problem, setProblem] = useState("");
   function read(text) {
@@ -35,7 +36,7 @@ export function useVoice(text, type, toast) {
     const next = !voice && read("Genie will read replies aloud.");
     if (!next) window.speechSynthesis?.cancel();
     setVoice(next);
-    localStorage.setItem("genie-read", next ? "yes" : "no");
+    storage.setItem("genie-read", next ? "yes" : "no");
   }
   function stop() {
     const rec = current.current;

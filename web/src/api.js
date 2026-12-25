@@ -1,6 +1,7 @@
+import { storage } from "./storage";
 export function auth() {
   return {
-    Authorization: "Bearer " + localStorage.getItem("twiggy"),
+    Authorization: "Bearer " + storage.getItem("twiggy"),
     "Content-Type": "application/json",
   };
 }
@@ -12,7 +13,7 @@ export async function api(path, data, method) {
   });
   const v = await r.json();
   if (!r.ok) {
-    if (r.status === 401) localStorage.removeItem("twiggy");
+    if (r.status === 401) storage.removeItem("twiggy");
     throw Error(
       Array.isArray(v.detail)
         ? v.detail[0].msg

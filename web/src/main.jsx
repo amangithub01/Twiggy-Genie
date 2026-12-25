@@ -1,3 +1,4 @@
+import { storage } from "./storage";
 import React, { useState, useRef, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -396,14 +397,14 @@ function App() {
   async function start() {
     try {
       retry(false);
-      if (!localStorage.getItem("twiggy"))
-        localStorage.setItem(
+      if (!storage.getItem("twiggy"))
+        storage.setItem(
           "twiggy",
           (await api("eval/token", initial)).token,
         );
       await refresh();
     } catch (e) {
-      if (!localStorage.getItem("twiggy") && !boot.current) {
+      if (!storage.getItem("twiggy") && !boot.current) {
         boot.current = true;
         return start();
       }
@@ -524,7 +525,7 @@ function App() {
         ...data,
         profile: p,
       });
-      localStorage.setItem("twiggy", token);
+      storage.setItem("twiggy", token);
       location.reload();
     });
   }
@@ -1193,7 +1194,7 @@ function App() {
                   onClick={() =>
                     run(async () => {
                       await api("logout", {});
-                      localStorage.removeItem("twiggy");
+                      storage.removeItem("twiggy");
                       location.reload();
                     })
                   }
