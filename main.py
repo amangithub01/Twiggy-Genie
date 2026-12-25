@@ -23,6 +23,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import agent
+import payments
 from commerce import (
     TOOLS,
     edit,
@@ -60,11 +61,18 @@ async def lifespan(app):
 
 
 app = FastAPI(title="Twiggy Genie", lifespan=lifespan)
+app.include_router(payments.router)
 hosts = ["127.0.0.1", "localhost", "testserver"] + [
     s.strip() for s in os.getenv("ALLOWED_HOSTS", "").split(",") if s.strip()
 ]
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
-public = {"/api/eval/token", "/api/signup", "/api/login", "/api/health"}
+public = {
+    "/api/stripe/webhook",
+    "/api/eval/token",
+    "/api/signup",
+    "/api/login",
+    "/api/health",
+}
 
 
 class Identity:
@@ -167,6 +175,7 @@ def me():
             "email": u.email,
             "cart": summarize(s, u).model_dump(),
             "agent": health()["agent"],
+            "stripe": payments.info(s),
         }
     return dict(**current, orders=history())
 

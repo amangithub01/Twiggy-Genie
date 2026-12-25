@@ -1,0 +1,11 @@
+{$SITE_DOMAIN} {
+    encode gzip
+    header {
+        Permissions-Policy "microphone=(self)"
+        Referrer-Policy "same-origin"
+        X-Content-Type-Options nosniff
+    }
+    reverse_proxy app:8000 {
+        flush_interval -1
+    }
+}
