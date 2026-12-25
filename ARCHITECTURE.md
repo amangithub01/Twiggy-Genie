@@ -15,6 +15,10 @@ flowchart TD
     H --> I[(PostgreSQL or SQLite)]
     I --> J[Status computed from elapsed time]
     J -->|SSE| A
+    A -->|Confirmed order ID| K[Payments API]
+    K --> I
+    K -->|Test session| L[Stripe Checkout]
+    L -->|Signed webhook| K
 ```
 
 ## Code map
@@ -26,6 +30,7 @@ flowchart TD
 | main.py | HTTP boundaries, REST adapters, startup, auth, event streams and shared links |
 | retrieval.py | Character bigram and trigram TF-IDF across the distinct base dish names |
 | agent.py | Local interpretation, Gemini planning, MCP client, dialogue state and approvals |
+| payments.py | Optional Stripe test sessions, return verification and authenticated webhook events |
 | web/src | React components, streamed updates, styling, custom SVG art |
 | tests/test_flow.py | Isolated SQLite regressions |
 | smoke_mcp.py | Network client that exercises the actual Streamable HTTP endpoint |
@@ -49,6 +54,12 @@ flowchart TD
 6. A preview snapshots the cart, total and ETA with a server-generated ID valid for five minutes. The ID lives on the owner row. Any cart or profile change invalidates it. After a clear affirmative response, Genie checks whether another confirmation is required. High-value orders above ₹2,000 and totals above the profile budget require an extra flag at the tool boundary. External clients are responsible for obtaining explicit consent before presenting a valid ID and asserting the extra flag.
 7. In one database transaction the server locks the owner row on PostgreSQL, rechecks the snapshot and restrictions, records the order, consumes the preview, revokes sharing and clears the cart. SQLAlchemy version checks guard concurrent user updates. Retrying the same confirmation fails. SQLite is for local testing.
 8. Status advances every 30 seconds through PLACED, ACCEPTED, PREPARING, OUT_FOR_DELIVERY and DELIVERED. Cancellation is allowed through PREPARING. The server computes state on read and pushes changes through an authenticated SSE stream every two seconds. The simulated clock is accelerated relative to the quoted ETA.
+
+## Payment and audio boundaries
+
+Stripe test checkout runs separately from order placement. The server resolves the authenticated owner and reads prices from the confirmed order, converts INR to paise and reuses open sessions. The test_payments row belongs to one order and records the Stripe session ID and verified payment state. Only a session retrieved from Stripe or a signed completion event can mark a receipt paid. Both paths check the session, order, test mode, currency, amount and status. Test payments have no effect on the delivery clock. The demo does not model refunds or close an already opened Stripe session when cancelling an order.
+
+Voice input writes to the editable draft. Sending and order approval remain explicit user actions. Browsers require a secure context for microphone access. An optional Caddy reverse proxy terminates HTTPS and forwards the web, API, event stream and MCP traffic on one origin.
 
 ## Trade-offs and next work
 

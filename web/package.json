@@ -11,6 +11,7 @@
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^5.3.2",
     "@fontsource-variable/dm-sans": "^5.3.1",
+    "@fontsource-variable/fraunces": "^6.0.0",
     "@vitejs/plugin-react": "^6.4.0",
     "lucide-react": "^1.96.0",
     "prettier": "^3.10.3",

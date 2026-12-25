@@ -1,0 +1,128 @@
+import { useRef, useState, useEffect } from "react";
+
+export function useVoice(text, type, toast) {
+  const current = useRef(null),
+    [listening, setListening] = useState(false);
+  const [voice, setVoice] = useState(
+    () => localStorage.getItem("genie-read") === "yes",
+  );
+  const [problem, setProblem] = useState("");
+  function read(text) {
+    const engine = window.speechSynthesis;
+    if (!engine || !window.SpeechSynthesisUtterance) {
+      toast("Read aloud is unavailable in this browser. Try Chrome or Safari.");
+      return false;
+    }
+    engine.cancel();
+    const speech = new SpeechSynthesisUtterance(
+      text.replaceAll("₹", " rupees "),
+    );
+    speech.lang = "en-IN";
+    speech.voice =
+      engine.getVoices().find((v) => v.lang === "en-IN") ||
+      engine.getVoices().find((v) => v.lang.startsWith("en")) ||
+      null;
+    if (speech.voice) speech.lang = speech.voice.lang;
+    speech.onerror = (e) => {
+      if (!["interrupted", "canceled"].includes(e.error))
+        toast("Audio blocked. Tap the speaker beside a reply to play it.");
+    };
+    engine.resume();
+    engine.speak(speech);
+    return true;
+  }
+  function toggle() {
+    const next = !voice && read("Genie will read replies aloud.");
+    if (!next) window.speechSynthesis?.cancel();
+    setVoice(next);
+    localStorage.setItem("genie-read", next ? "yes" : "no");
+  }
+  function stop() {
+    const rec = current.current;
+    current.current = null;
+    rec?.abort();
+    setListening(false);
+  }
+  function microphone() {
+    setProblem("");
+    if (current.current) {
+      current.current.stop();
+      return;
+    }
+    if (!window.isSecureContext)
+      return setProblem(
+        "Voice input needs HTTPS. On this computer, use http://127.0.0.1:8000. On another device, open the HTTPS deployment.",
+      );
+    const R = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!R)
+      return setProblem(
+        "This browser has no speech recognition. Open the app directly in Chrome or use keyboard dictation.",
+      );
+    window.speechSynthesis?.cancel();
+    try {
+      const rec = new R();
+      current.current = rec;
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.lang = "en-IN";
+      rec.onresult = (e) => {
+        if (current.current === rec)
+          type(
+            [text, ...Array.from(e.results, (r) => r[0].transcript)]
+              .join(" ")
+              .trim()
+              .slice(0, 600),
+          );
+      };
+      rec.onend = () => {
+        if (current.current === rec) {
+          current.current = null;
+          setListening(false);
+        }
+      };
+      rec.onerror = (e) => {
+        if (current.current !== rec) return;
+        const issues = {
+          "not-allowed":
+            "Allow microphone access in site settings and your device privacy settings. Open this page outside embedded previews.",
+          "audio-capture":
+            "No microphone available. Check your input device and close other recording apps.",
+          network:
+            "Voice recognition needs a network connection. Check your connection or use keyboard dictation.",
+          "no-speech": "No speech detected. Tap the microphone to try again.",
+          "service-not-allowed":
+            "Speech recognition is disabled in this browser. Try Chrome or keyboard dictation.",
+        };
+        setProblem(
+          issues[e.error] ||
+            "Could not start dictation. Try again or type your request.",
+        );
+        stop();
+      };
+      rec.start();
+      setListening(true);
+    } catch {
+      stop();
+      setProblem(
+        "Unable to start dictation. Check your microphone permissions.",
+      );
+    }
+  }
+  useEffect(
+    () => () => {
+      current.current?.abort();
+      window.speechSynthesis?.cancel();
+    },
+    [],
+  );
+  return {
+    read,
+    toggle,
+    voice,
+    listening,
+    microphone,
+    stop,
+    problem,
+    dismiss: () => setProblem(""),
+  };
+}

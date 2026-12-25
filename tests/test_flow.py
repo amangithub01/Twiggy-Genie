@@ -253,3 +253,123 @@ def test_provider_output_cannot_authorize(c, monkeypatch):
     metrics = {}
     proposal = asyncio.run(agent.plan("find dosa", metrics))
     assert proposal.action == "find" and metrics["mode"] == "local fallback"
+
+
+def confirmed_order(c):
+    call(c, "add_to_cart", dish_id="D0001")
+    return call(
+        c, "place_order", confirmation_id=call(c, "preview_order")["confirmation_id"]
+    )["order_id"]
+
+
+def test_stripe_disabled_and_cancelled(c, monkeypatch):
+    oid = confirmed_order(c)
+    monkeypatch.setenv("PUBLIC_BASE_URL", "http://127.0.0.1:8000")
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_live_disabled")
+    assert not c.get("/api/me").json()["stripe"]["enabled"]
+    assert c.post("/api/stripe/checkout", json={"order_id": oid}).status_code == 503
+    call(c, "cancel_order", order_id=oid)
+    assert c.post("/api/stripe/checkout", json={"order_id": oid}).status_code == 400
+
+
+def test_stripe_amount_isolation_replay(c, monkeypatch):
+    from types import SimpleNamespace
+    import payments
+
+    oid = confirmed_order(c)
+    other = token(c)
+    session = SimpleNamespace(
+        id="cs_test_" + oid,
+        client_reference_id=oid,
+        livemode=False,
+        currency="inr",
+        mode="payment",
+        amount_total=34300,
+        status="open",
+        payment_status="unpaid",
+        url="https://checkout.stripe.com/c/pay/fake",
+    )
+    calls = []
+
+    def create(params, options):
+        calls.append(params)
+        assert oid in options["idempotency_key"]
+        return session
+
+    gateway = SimpleNamespace(create=create, retrieve=lambda sid: session)
+    monkeypatch.setattr(payments, "client", lambda: gateway)
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://example.org")
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_example")
+    body = {"order_id": oid, "total": 1}
+    assert c.post("/api/stripe/checkout", json=body, headers=other).status_code == 400
+    for _ in range(2):
+        assert call(c, "stripe/checkout", **body)["url"] == session.url
+    assert (
+        len(calls) == 1
+        and calls[0]["line_items"][0]["price_data"]["unit_amount"] == 34300
+    )
+    check = {"session_id": session.id}
+    assert not call(c, "stripe/verify", **check)["paid"]
+    assert c.post("/api/stripe/verify", json=check, headers=other).status_code == 400
+    session.status = "complete"
+    session.payment_status = "paid"
+    session.amount_total = 1
+    assert c.post("/api/stripe/verify", json=check).status_code == 400
+    session.amount_total = 34300
+    assert call(c, "stripe/verify", **check)["paid"]
+    assert oid in c.get("/api/me").json()["stripe"]["paid"]
+    assert c.post("/api/stripe/checkout", json=body).status_code == 400
+
+
+def test_signed_stripe_events(c, monkeypatch):
+    import json, hmac, hashlib
+    from payments import Payment
+
+    oid = confirmed_order(c)
+    sid = "cs_test_" + oid
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", "mocksecret")
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_example")
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://example.org")
+    with Session(engine) as s, s.begin():
+        s.add(Payment(user_id=s.get(Order, oid).user_id, order_id=oid, session_id=sid))
+    event = {
+        "object": "event",
+        "type": "checkout.session.completed",
+        "data": {
+            "object": {
+                "object": "checkout.session",
+                "id": sid,
+                "client_reference_id": oid,
+                "amount_total": 34300,
+                "currency": "inr",
+                "mode": "payment",
+                "status": "complete",
+                "payment_status": "paid",
+                "livemode": False,
+            }
+        },
+    }
+    body = json.dumps(event)
+    ts = int(time.time())
+    signature = hmac.new(
+        b"mocksecret", f"{ts}.{body}".encode(), hashlib.sha256
+    ).hexdigest()
+    assert c.post("/api/stripe/webhook", content=body).status_code == 400
+    for _ in range(2):
+        assert (
+            c.post(
+                "/api/stripe/webhook",
+                content=body,
+                headers={"stripe-signature": f"t={ts},v1={signature}"},
+            ).status_code
+            == 200
+        )
+    assert oid in c.get("/api/me").json()["stripe"]["paid"]
+
+
+def test_menu_photos_cover_catalogue():
+    import json
+
+    mapped = json.loads(Path("web/src/dishes.json").read_text())
+    assert len(set(mapped)) == 46
+    assert mapped == sorted({d["name"].split(" (")[0] for d in read("dishes")})

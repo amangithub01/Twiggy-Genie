@@ -1,6 +1,9 @@
 import React, { useState, useRef, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  CreditCard,
+  Square,
+  House,
   CookingPot,
   MapPin,
   ChevronDown,
@@ -38,6 +41,8 @@ import "@fontsource-variable/bricolage-grotesque";
 import { api, events } from "./api";
 import { Bowl, Bag } from "./Art";
 import "./style.css";
+import { useVoice } from "./Voice";
+import { Discover, Photo, covers, SpeechHint } from "./Discover";
 
 const cities = ["Bengaluru", "Mumbai", "Delhi", "Chennai", "Hyderabad", "Pune"];
 const diets = {
@@ -74,20 +79,6 @@ const initial = {
   diet: "veg",
   allergens: [],
 };
-const photo = (d) =>
-  "/food/" +
-  (/biryani|rice/i.test(d)
-    ? "biryani"
-    : /dosa|idli|vada|upma/i.test(d)
-      ? "dosa"
-      : /salad|quinoa|sprouts/i.test(d)
-        ? "salad"
-        : /jamun|rasmalai|brownie|custard|chikki/i.test(d)
-          ? "dessert"
-          : /noodle|chinese|manchurian/i.test(d)
-            ? "noodles"
-            : "curry") +
-  ".jpg";
 const tidy = (s) => s.toLowerCase().replaceAll("_", " ");
 function Brand() {
   return (
@@ -197,12 +188,32 @@ function Settings({ profile, onSave }) {
     </form>
   );
 }
-function Dish({ item, add, group }) {
+function Dish({ item: initialDish, add, group, portions }) {
+  const [chosen, choose] = useState(initialDish.id);
+  const item = portions?.find((i) => i.id === chosen) || initialDish;
+
   return (
     <div className="dish">
-      <img src={photo(item.name)} alt="" />
+      <Photo name={item.name} />
       <div>
-        <strong>{item.name}</strong>
+        <strong>
+          {portions?.length > 1 ? item.name.split(" (")[0] : item.name}
+        </strong>
+        {portions?.length > 1 && (
+          <select
+            className="portions"
+            aria-label={"Choose portion for " + initialDish.name.split(" (")[0]}
+            value={item.id}
+            onChange={(e) => choose(e.target.value)}
+          >
+            {portions.map((i, k) => (
+              <option key={i.id} value={i.id}>
+                {i.name.match(/\((.*)\)/)?.[1] || "Standard"} · ₹{i.price} ·{" "}
+                {i.eta} min · ★ {i.rating}
+              </option>
+            ))}
+          </select>
+        )}
         <small>
           {item.restaurant} · {item.eta} min
         </small>
@@ -223,23 +234,23 @@ function Dish({ item, add, group }) {
     </div>
   );
 }
-function Explore({ add, group, run }) {
+function Explore({ add, group, run, selected }) {
   const [list, set] = useState([]),
     [q, type] = useState(""),
     [venue, pick] = useState(null),
     [busy, loading] = useState(false);
-  const search = () =>
+  const search = (preselect = null) =>
     run(async () => {
       loading(true);
       try {
         set((await api("search_restaurants", { query: q })).restaurants);
-        pick(null);
+        pick(preselect);
       } finally {
         loading(false);
       }
     });
   useEffect(() => {
-    search();
+    search(selected);
   }, []);
   return (
     <>
@@ -266,14 +277,29 @@ function Explore({ add, group, run }) {
         <>
           <button onClick={() => pick(null)}>← All restaurants</button>
           <h3>{venue.name}</h3>
-          {venue.dishes.map((i) => (
-            <Dish key={i.id} item={i} add={add} group={group} />
+          {Array.from(
+            venue.dishes
+              .reduce((groups, d) => {
+                const name = d.name.split(" (")[0];
+                if (!groups.has(name)) groups.set(name, []);
+                groups.get(name).push(d);
+                return groups;
+              }, new Map())
+              .values(),
+          ).map((variants) => (
+            <Dish
+              key={variants[0].id}
+              item={variants[0]}
+              add={add}
+              group={group}
+              portions={variants}
+            />
           ))}
         </>
       ) : list.length ? (
-        list.map((r) => (
+        list.map((r, i) => (
           <button className="venue" key={r.id} onClick={() => pick(r)}>
-            <img src={photo(r.cuisine)} alt="" />
+            <Photo name={covers(list)[i].name} />
             <div>
               <strong>{r.name}</strong>
               <small>
@@ -296,8 +322,9 @@ function App() {
     [messages, chat] = useState([]),
     [busy, loading] = useState(false),
     [error, notify] = useState(""),
-    [voice, speak] = useState(false),
-    [listening, listen] = useState(false),
+    [home, setHome] = useState(!location.hash || location.hash === "#home"),
+    [selected, select] = useState(null),
+    [paying, setPaying] = useState(false),
     [link, share] = useState(""),
     [offline, retry] = useState(false);
   const [group, join] = useState(
@@ -312,6 +339,50 @@ function App() {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => notify(""), 4500);
   };
+  const sound = useVoice(text, type, toast);
+  const { voice, listening, microphone } = sound;
+  const showChat = () => {
+    sound.stop();
+    setHome(false);
+    if (!location.hash.startsWith("#group=")) location.hash = "chat";
+    open("");
+  };
+  const showHome = () => {
+    sound.stop();
+    open("");
+    setHome(true);
+    location.hash = "home";
+  };
+  useEffect(() => {
+    const change = () => {
+      setHome(!location.hash || location.hash === "#home");
+      open("");
+    };
+    window.addEventListener("hashchange", change);
+    return () => window.removeEventListener("hashchange", change);
+  }, []);
+  const returned = useRef(false);
+  useEffect(() => {
+    if (!me || returned.current) return;
+    const checkout = new URLSearchParams(location.search).get("checkout");
+    if (!checkout) return;
+    returned.current = true;
+    history.replaceState(null, "", location.pathname + location.hash);
+    open("My orders");
+    if (checkout === "cancel") {
+      toast("Payment cancelled. Your simulated order is unchanged.");
+      return;
+    }
+    run(async () => {
+      const result = await api("stripe/verify", { session_id: checkout });
+      await refresh();
+      toast(
+        result.paid
+          ? "Stripe test payment verified."
+          : "Payment is still pending.",
+      );
+    });
+  }, [!!me]);
   async function run(fn) {
     try {
       return await fn();
@@ -390,8 +461,10 @@ function App() {
     );
   async function send(msg) {
     if (!msg.trim() || busy) return;
+    sound.stop();
+    sound.dismiss();
+    showChat();
     type("");
-    open("");
     loading(true);
     append({ user: msg });
     append({ text: "", trace: [] });
@@ -409,12 +482,7 @@ function App() {
         }
         if (e.result) {
           patch(e.result);
-          if (voice && window.speechSynthesis) {
-            speechSynthesis.cancel();
-            let s = new SpeechSynthesisUtterance(e.result.text);
-            s.lang = "en-IN";
-            speechSynthesis.speak(s);
-          }
+          if (voice) sound.read(e.result.text);
         }
       });
       await refresh();
@@ -448,19 +516,6 @@ function App() {
       );
     });
   }
-  function microphone() {
-    let R = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!R)
-      return toast("Speech input requires a supported browser such as Chrome.");
-    let rec = new R();
-    rec.lang = "en-IN";
-    rec.onresult = (e) => type(e.results[0][0].transcript);
-    rec.onend = () => listen(false);
-    rec.onerror = () =>
-      toast("Microphone unavailable. Check browser permissions.");
-    rec.start();
-    listen(true);
-  }
   async function auth(e) {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(e.target));
@@ -489,13 +544,16 @@ function App() {
     });
   const nav = (
     <>
-      <Brand />
+      <button onClick={showHome} aria-label="Discover">
+        <Brand />
+      </button>
       <button className="new" onClick={reset} disabled={busy}>
         <SquarePen size={17} />
         New chat
       </button>
       <nav>
         {[
+          [House, "Discover"],
           [MessageCircle, "Genie chat"],
           [Utensils, "Restaurants"],
           [ReceiptText, "My orders"],
@@ -505,7 +563,11 @@ function App() {
           <button
             key={title}
             className={title === "Genie chat" ? "current" : ""}
-            onClick={() => open(title === "Genie chat" ? "" : title)}
+            onClick={() =>
+              title === "Discover"
+                ? showHome()
+                : open(title === "Genie chat" ? "" : title)
+            }
           >
             <Icon size={19} />
             {title}
@@ -553,7 +615,13 @@ function App() {
             <br />
             or explore nearby restaurants.
           </p>
-          <button className="browse" onClick={() => open("Restaurants")}>
+          <button
+            className="browse"
+            onClick={() => {
+              select(null);
+              open("Restaurants");
+            }}
+          >
             Browse restaurants <ArrowUpRight size={16} />
           </button>
         </div>
@@ -640,6 +708,25 @@ function App() {
       </div>
     </>
   );
+  function pay(id) {
+    if (!me.stripe.enabled) {
+      open("Stripe test checkout");
+      return;
+    }
+    run(async () => {
+      setPaying(true);
+      try {
+        const result = await api("stripe/checkout", { order_id: id });
+        if (result.paid) {
+          await refresh();
+          return;
+        }
+        location.assign(result.url);
+      } finally {
+        setPaying(false);
+      }
+    });
+  }
   function receipt(order) {
     const o = orders.find((v) => v.order_id === order.order_id) || order;
     return (
@@ -658,6 +745,31 @@ function App() {
         ))}
         <b>₹{o.total}</b>
         <small>{o.address}</small>
+        {me.stripe.paid.includes(o.order_id) ? (
+          <div className="safe">
+            <Check size={16} /> Stripe test payment verified
+          </div>
+        ) : (
+          o.status !== "CANCELLED" && (
+            <>
+              <button
+                className="stripe"
+                disabled={paying}
+                onClick={() => pay(o.order_id)}
+              >
+                <CreditCard size={17} />{" "}
+                {me.stripe.enabled
+                  ? "Pay ₹" + o.total + " with Stripe"
+                  : "Stripe test checkout"}
+              </button>
+              <small>
+                {me.stripe.enabled
+                  ? "Optional test payment · No real charge"
+                  : "Sandbox setup required · No real charge"}
+              </small>
+            </>
+          )
+        )}
         {["PLACED", "ACCEPTED", "PREPARING"].includes(o.status) && (
           <button
             className="browse"
@@ -675,204 +787,247 @@ function App() {
     );
   }
   return (
-    <div className="app">
-      <aside>{nav}</aside>
-      <main className="center">
-        <header>
-          <button
-            className="icon mobile"
-            aria-label="Menu"
-            onClick={() => open("Menu")}
-          >
-            <Menu />
-          </button>
-          <button className="location" onClick={() => open("Preferences")}>
-            <MapPin size={18} />
-            {p.city}
-            <ChevronDown size={15} />
-          </button>
-          <div className="headtools">
-            <button
-              className="icon"
-              title="Meal picks for now"
-              aria-label="Meal picks for now"
-              onClick={() => picks(false)}
-            >
-              <Sun size={19} />
-            </button>
-            <button
-              className="icon"
-              title="Weather picks"
-              aria-label="Weather picks"
-              onClick={() => picks(true)}
-            >
-              <CloudSun size={20} />
-            </button>
-            <button
-              className="icon"
-              aria-label="Read replies aloud"
-              title="Read replies aloud"
-              onClick={() => {
-                speak(!voice);
-                window.speechSynthesis?.cancel();
-              }}
-            >
-              {voice ? <Volume2 size={20} /> : <VolumeX size={20} />}
-            </button>
-            <button
-              className="icon smallcart"
-              onClick={() => open("Your cart")}
-            >
-              <ShoppingBag size={19} />
-              {count}
-            </button>
-          </div>
-        </header>
-        {group && (
-          <div className="group">
-            Adding dishes to a friend’s cart{" "}
-            <button
-              onClick={() => {
-                join("");
-                location.hash = "";
-              }}
-            >
-              Leave
-            </button>
-          </div>
-        )}
-        <section className="conversation">
-          {!messages.length ? (
-            <div className="welcome">
-              <Bowl />
-              <h1>
-                What are you <em>craving?</em>
-              </h1>
-              <p>
-                Tell me your mood, budget or cravings. I’ll find your next meal.
-              </p>
-              <div className="quick">
-                {shortcuts.map(([Icon, label, prompt]) => (
-                  <button key={label} onClick={() => send(prompt)}>
-                    <Icon size={16} />
-                    {label}
-                  </button>
-                ))}
+    <>
+      {home ? (
+        <Discover
+          {...{ me, send, edit, text, type, sound, count }}
+          brand={<Brand />}
+          start={showChat}
+          open={(name, v) => {
+            select(v);
+            open(name);
+          }}
+        />
+      ) : (
+        <div className="app">
+          <aside>{nav}</aside>
+          <main className="center">
+            <header>
+              <button
+                className="icon mobile"
+                aria-label="Menu"
+                onClick={() => open("Menu")}
+              >
+                <Menu />
+              </button>
+              <button className="location" onClick={() => open("Preferences")}>
+                <MapPin size={18} />
+                {p.city}
+                <ChevronDown size={15} />
+              </button>
+              <div className="headtools">
+                <button
+                  className="icon"
+                  title="Meal picks for now"
+                  aria-label="Meal picks for now"
+                  onClick={() => picks(false)}
+                >
+                  <Sun size={19} />
+                </button>
+                <button
+                  className="icon"
+                  title="Weather picks"
+                  aria-label="Weather picks"
+                  onClick={() => picks(true)}
+                >
+                  <CloudSun size={20} />
+                </button>
+                <button
+                  className="icon"
+                  aria-label="Read replies aloud"
+                  title="Read replies aloud"
+                  onClick={sound.toggle}
+                  aria-pressed={voice}
+                >
+                  {voice ? <Volume2 size={20} /> : <VolumeX size={20} />}
+                </button>
+                <button
+                  className="icon smallcart"
+                  onClick={() => open("Your cart")}
+                >
+                  <ShoppingBag size={19} />
+                  {count}
+                </button>
               </div>
-              <div className="eyebrow">Explore by craving</div>
-              <div className="cards">
-                {suggestions.map(([img, label, prompt]) => (
-                  <button key={img} onClick={() => send(prompt)}>
-                    <img src={"/food/" + img + ".jpg"} alt="" />
-                    <span>
-                      {label}
-                      <ArrowUpRight size={16} />
-                    </span>
-                  </button>
-                ))}
+            </header>
+            {group && (
+              <div className="group">
+                Adding dishes to a friend’s cart{" "}
+                <button
+                  onClick={() => {
+                    join("");
+                    location.hash = "";
+                  }}
+                >
+                  Leave
+                </button>
               </div>
-            </div>
-          ) : (
-            <div className="thread">
-              {messages.map((m, k) =>
-                m.user ? (
-                  <div key={k} className="user">
-                    {m.user}
-                  </div>
-                ) : (
-                  <article key={k}>
-                    <div className="agentname">
-                      <CookingPot size={20} /> Genie{" "}
-                      {m.metrics && <small>· {m.metrics.mode}</small>}
-                    </div>
-                    {!!m.trace?.length && (
-                      <details>
-                        <summary>{m.trace.length} tool calls</summary>
-                        {m.trace.map((x, j) => (
-                          <code key={j}>
-                            {x.ok ? "✓" : "×"} {x.tool} · {x.ms} ms
-                          </code>
-                        ))}
-                      </details>
-                    )}
-                    <div>{m.text || "Checking your options…"}</div>
-                    {m.text?.includes("°C") && (
-                      <small>
-                        Weather by{" "}
-                        <a
-                          href="https://open-meteo.com/"
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          Open-Meteo
-                        </a>
-                      </small>
-                    )}
-                    {m.items?.map((i) => (
-                      <Dish key={i.id} item={i} add={edit} group={group} />
+            )}
+            <section className="conversation">
+              {!messages.length ? (
+                <div className="welcome">
+                  <Bowl />
+                  <h1>
+                    What are you <em>craving?</em>
+                  </h1>
+                  <p>
+                    Tell me your mood, budget or cravings. I’ll find your next
+                    meal.
+                  </p>
+                  <div className="quick">
+                    {shortcuts.map(([Icon, label, prompt]) => (
+                      <button key={label} onClick={() => send(prompt)}>
+                        <Icon size={16} />
+                        {label}
+                      </button>
                     ))}
-                    {m.order && receipt(m.order)}
-                    {m.cart &&
-                      ["preview", "extra"].includes(m.kind) &&
-                      k === messages.length - 1 && (
-                        <div className="actions">
-                          <button
-                            className="primary"
-                            onClick={() => send("Yes")}
-                            disabled={busy}
-                          >
-                            {m.kind === "extra"
-                              ? "Approve total"
-                              : "Yes, confirm"}
-                          </button>
-                          <button onClick={() => send("No")} disabled={busy}>
-                            No thanks
-                          </button>
+                  </div>
+                  <div className="eyebrow">Explore by craving</div>
+                  <div className="cards">
+                    {suggestions.map(([img, label, prompt]) => (
+                      <button key={img} onClick={() => send(prompt)}>
+                        <img src={"/food/" + img + ".jpg"} alt="" />
+                        <span>
+                          {label}
+                          <ArrowUpRight size={16} />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="thread">
+                  {messages.map((m, k) =>
+                    m.user ? (
+                      <div key={k} className="user">
+                        {m.user}
+                      </div>
+                    ) : (
+                      <article key={k}>
+                        <div className="agentname">
+                          <CookingPot size={20} /> Genie{" "}
+                          {m.metrics && <small>· {m.metrics.mode}</small>}
                         </div>
-                      )}
-                  </article>
-                ),
+                        {!!m.trace?.length && (
+                          <details>
+                            <summary>{m.trace.length} tool calls</summary>
+                            {m.trace.map((x, j) => (
+                              <code key={j}>
+                                {x.ok ? "✓" : "×"} {x.tool} · {x.ms} ms
+                              </code>
+                            ))}
+                          </details>
+                        )}
+                        <div>
+                          {m.text || "Checking your options…"}{" "}
+                          {m.text && (
+                            <button
+                              aria-label="Play reply"
+                              className="play"
+                              onClick={() => sound.read(m.text)}
+                            >
+                              <Volume2 size={16} />
+                            </button>
+                          )}
+                        </div>
+                        {m.text?.includes("°C") && (
+                          <small>
+                            Weather by{" "}
+                            <a
+                              href="https://open-meteo.com/"
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              Open-Meteo
+                            </a>
+                          </small>
+                        )}
+                        {m.items?.map((i) => (
+                          <Dish key={i.id} item={i} add={edit} group={group} />
+                        ))}
+                        {m.order && receipt(m.order)}
+                        {m.cart &&
+                          ["preview", "extra"].includes(m.kind) &&
+                          k === messages.length - 1 && (
+                            <div className="actions">
+                              <button
+                                className="primary"
+                                onClick={() => send("Yes")}
+                                disabled={busy}
+                              >
+                                {m.kind === "extra"
+                                  ? "Approve total"
+                                  : "Yes, confirm"}
+                              </button>
+                              <button
+                                onClick={() => send("No")}
+                                disabled={busy}
+                              >
+                                No thanks
+                              </button>
+                            </div>
+                          )}
+                      </article>
+                    ),
+                  )}
+                  <div ref={end} />
+                </div>
               )}
-              <div ref={end} />
-            </div>
-          )}
-        </section>
-        <footer>
-          <form
-            className="composer"
-            onSubmit={(e) => {
-              e.preventDefault();
-              send(text);
-            }}
-          >
-            <input
-              ref={input}
-              value={text}
-              maxLength={600}
-              onChange={(e) => type(e.target.value)}
-              aria-label="Message Genie"
-              placeholder={
-                listening ? "Listening…" : "Ask Genie to find or order food…"
-              }
-            />
-            <button
-              type="button"
-              className={"icon " + (listening ? "active" : "")}
-              aria-label="Voice input"
-              onClick={microphone}
-            >
-              <Mic size={21} />
-            </button>
-            <button className="send" aria-label="Send message" disabled={busy}>
-              {busy ? <LoaderCircle className="spin" /> : <ArrowUp size={22} />}
-            </button>
-          </form>
-          <small>
-            <ShieldCheck size={14} /> Genie always asks before placing an order.
-          </small>
-        </footer>
-      </main>
-      <section className="cart">{cart}</section>
+            </section>
+            <footer>
+              <SpeechHint sound={sound} />
+              <form
+                className="composer"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  send(text);
+                }}
+              >
+                <input
+                  ref={input}
+                  value={text}
+                  maxLength={600}
+                  onChange={(e) => type(e.target.value)}
+                  aria-label="Message Genie"
+                  placeholder={
+                    listening
+                      ? "Listening…"
+                      : "Ask Genie to find or order food…"
+                  }
+                />
+                <button
+                  type="button"
+                  className={"icon " + (listening ? "active" : "")}
+                  aria-label={listening ? "Stop listening" : "Voice input"}
+                  onClick={microphone}
+                >
+                  {listening ? (
+                    <Square size={18} fill="currentColor" />
+                  ) : (
+                    <Mic size={21} />
+                  )}
+                </button>
+                <button
+                  className="send"
+                  aria-label="Send message"
+                  disabled={busy}
+                >
+                  {busy ? (
+                    <LoaderCircle className="spin" />
+                  ) : (
+                    <ArrowUp size={22} />
+                  )}
+                </button>
+              </form>
+              <small>
+                <ShieldCheck size={14} /> Genie always asks before placing an
+                order.
+              </small>
+            </footer>
+          </main>
+          <section className="cart">{cart}</section>
+        </div>
+      )}
       {modal && (
         <div
           className="overlay"
@@ -880,7 +1035,13 @@ function App() {
             if (e.target === e.currentTarget) open("");
           }}
         >
-          <div className="dialog" role="dialog" aria-label={modal}>
+          <div
+            className={
+              "dialog" + (modal === "Restaurants" ? " catalogModal" : "")
+            }
+            role="dialog"
+            aria-label={modal}
+          >
             <div className="row title">
               {!["Menu", "Your cart"].includes(modal) && <h2>{modal}</h2>}
               <button
@@ -891,6 +1052,18 @@ function App() {
                 <X size={19} />
               </button>
             </div>
+            {modal === "Stripe test checkout" && (
+              <>
+                <p>
+                  This demo accepts Stripe test cards only. Checkout is
+                  unavailable until the host adds the test secret and return URL
+                  to the server.
+                </p>
+                <button className="primary" onClick={() => open("My orders")}>
+                  Back to orders
+                </button>
+              </>
+            )}
             {modal === "Menu" && nav}
             {modal === "Your cart" && cart}
             {modal === "Preferences" && (
@@ -907,7 +1080,12 @@ function App() {
               />
             )}
             {modal === "Restaurants" && (
-              <Explore add={edit} group={group} run={run} />
+              <Explore
+                add={edit}
+                group={group}
+                run={run}
+                selected={home ? selected : null}
+              />
             )}
             {modal === "My orders" &&
               (orders.length ? (
@@ -1032,7 +1210,7 @@ function App() {
           {error}
         </div>
       )}
-    </div>
+    </>
   );
 }
 createRoot(document.querySelector("#root")).render(<App />);

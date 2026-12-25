@@ -6,6 +6,8 @@ Order simulated food in a web conversation or through a Streamable HTTP MCP clie
 
 [Architecture and data model](ARCHITECTURE.md) · [Build plan and walkthrough](PLAN.md) · [Measured evaluation](results.json) · [Mobile screenshot](docs/mobile.png)
 
+[Download the ready-to-run ZIP](https://raw.githubusercontent.com/amangithub01/Twiggy-Genie/downloads/Twiggy-Genie.zip)
+
 ## Run the download
 
 Install Python 3.12 with the Python launcher on Windows. Extract the ZIP fully. The release includes the compiled UI. The first launch downloads the Python packages from PyPI and creates a local SQLite database.
@@ -27,6 +29,8 @@ python -m uvicorn main:app --host 127.0.0.1 --port 8000
 
 ### Try the demo
 
+Start at `/` for personalized dish cards and nearby restaurants. The region selector changes the delivery city. Open a menu to choose a portion and add it to the cart. Select **Ask Genie** or visit `/#chat` for the conversation and tool trace.
+
 1. A new browser opens as a fresh guest. No shared credentials are required. Select Guest → Create account to test signup and subsequent email login. Guest orders stay in their original session.
 2. Open Preferences. Select Bengaluru, vegetarian, peanut allergy and ₹500 budget. Save. Coordinates are optional.
 3. Ask “Order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I am vegetarian”. Expand the tool calls. Ask “make it two”. The total should rise above budget. Say “yes” twice to authorize the simulated order. Try “track order” and then “cancel last order” before dispatch.
@@ -45,6 +49,20 @@ Copy `.env.example` to `.env` only when changing settings. Never commit the resu
 | GEMINI_API_KEY | Blank runs local rules and character-level TF-IDF. Set on the server to enable Gemini function calling on free-text search turns. Those messages go to Google. |
 | GEMINI_MODEL | Choose a function-calling model enabled for the provider account. Default is gemini-2.5-flash. |
 | INPUT_USD_PER_MILLION and OUTPUT_USD_PER_MILLION | Current provider prices for cost estimates. Unknown paid usage is reported as null. |
+
+### Voice on desktop and mobile
+
+1. Open the app directly in Chrome. On the computer running the server use [the loopback address](http://127.0.0.1:8000). On a phone or remote computer use a valid HTTPS site. A plain HTTP network address can block microphone access.
+2. Allow the microphone in the browser’s site controls and the device’s privacy settings. Reload after changing permissions. Tap the microphone, dictate a request, stop and review it before sending.
+3. Turn on spoken replies in chat or tap the speaker on one reply. Speech recognition availability varies by browser and may require internet access. The browser may send audio to its speech service. Keyboard dictation also works in the text field.
+
+### Stripe test checkout
+
+Payment is optional after order confirmation. The simulation and MCP tools work with no Stripe account. With no key the payment button opens a setup explanation.
+
+1. Copy `.env.example` to `.env` if needed. Set `STRIPE_SECRET_KEY` to a Stripe sandbox secret beginning with `sk_test_`. Keep it on the server and out of Git. Set `PUBLIC_BASE_URL` to the exact address you use, such as `http://127.0.0.1:8000` locally or your public HTTPS origin without a path. Restart the server.
+2. Confirm a simulated order, open **My orders** and select **Pay with Stripe**. On Stripe’s hosted test page use `4242 4242 4242 4242`, a future expiry and any three-digit CVC. Use test details only. The server verifies the returned session before marking the receipt paid.
+3. For updates when users close the Stripe tab, register `https://YOUR_DOMAIN/api/stripe/webhook` for `checkout.session.completed` in the sandbox and set `STRIPE_WEBHOOK_SECRET` to that endpoint’s signing secret. Restart the server. Local redirect verification also works without a webhook.
 
 ### MCP connection
 
@@ -92,7 +110,7 @@ The evaluator creates isolated guest users, streams the supplied text through Ge
 | Mean MCP tool calls per task | 2.23 |
 | Mean task time including follow-up turns, excluding token creation | 267 ms |
 | Model API cost for the full local run | USD 0 |
-| Regression tests in a clean SQLite environment | 15/15 |
+| Regression tests in a clean SQLite environment | 19/19 |
 | External SDK smoke test | 8/8 tools |
 
 These results apply to local mode, with test data the developer could inspect. They do not estimate a hidden score or Gemini performance. Cases 5 and 29 require biryani in Pune, case 15 requires chicken biryani in Delhi, and 20 and 34 require desserts in Mumbai and Hyderabad. The supplied catalogue has no such dishes in those cities. The runner counts missing items or required previews as failures. Genie asks before suggesting other options. It never silently ships from another city. Case 6 names an absent restaurant. A separate regression checks that the real injected description on R007 is excluded. The high-value branch is also tested with a real available dish in a separate regression.
@@ -101,14 +119,22 @@ These results apply to local mode, with test data the developer could inspect. T
 
 - **Implemented and tested locally** — signup/login, guest tokens, user isolation, search, menus, cart changes, approvals, status simulation, cancellation, web chat, MCP transport, handling of diet and allergen labels, order recall, group contributions, time-based suggestions and weather lookup with fallback.
 - **Browser-dependent** — speech input and spoken replies rely on browser support, permissions and usually HTTPS. Short Hinglish commands are supported locally. Richer language depends on the model. Voice hardware was not tested.
-- **Pending external validation** — live Gemini connection, public deployment, public GitHub URL and official hidden tests. Test both URLs from outside your own machine before submission.
+- **Pending external validation** — Stripe sandbox with account credentials, live Gemini connection, HTTPS deployment and official hidden tests. Stripe tests use simulated SDK responses and locally signed webhook fixtures. Check the live URL and public repository in an incognito window before submission.
 
 ## Hosting
 
 Use the Dockerfile on a host supporting long-lived HTTP responses. Set the public hostname in ALLOWED_HOSTS, configure a persistent PostgreSQL database and apply provider rate and spending limits. Use one app worker for this demo. Configure health checks at `/api/health`. Keep response buffering disabled for event streams. Run the smoke test and evaluator against the public origin. Verify in an incognito window and keep the service available through 31 January as required by the challenge.
 
+### Automatic HTTPS with Caddy
+
+On a Docker host, point a public domain at the server, allow inbound TCP ports 80 and 443, and set `SITE_DOMAIN` to the hostname alone and `DATABASE_URL` to a persistent PostgreSQL URL in `.env`. Run `docker compose up -d --build`. Caddy manages certificates, forwards streaming traffic and permits same-origin microphone access. Compose sets the public URL and allowed host automatically. On a managed hosting platform with built-in HTTPS, use the Dockerfile directly and configure the environment variables on the platform.
+
 ## AI usage and sources
 
 Codex assisted with interpreting the brief, implementing the React UI, backend, retrieval, MCP agent, guards, tests, documentation and debugging. The optional runtime planner uses Gemini. No Gemini key was used to produce the recorded results. Review each module and keep this log up to date with your own changes before signing the submission declaration.
 
-The six challenge files come from the [official v1 archive](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip). JSON seeds the database and CSV is retained for comparison. The score runner alone reads intents.json. Dish photos are illustrative Unsplash imagery, not real restaurant listings. [Biryani](https://images.unsplash.com/photo-1589302168068-964664d93dc0) · [Dosa](https://images.unsplash.com/photo-1668236543090-82eba5ee5976) · [Salad](https://images.unsplash.com/photo-1512621776951-a57141f2eefd) · [Curry](https://images.unsplash.com/photo-1603894584373-5ac82b2ae398) · [Noodles](https://images.unsplash.com/photo-1612929633738-8fe44f7ec841) · [Dessert](https://images.unsplash.com/photo-1606313564200-e75d5e30476c). Weather data comes from [Open-Meteo](https://open-meteo.com/).
+The six challenge files come from the [official v1 archive](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip). JSON seeds the database and CSV is retained for comparison. The score runner alone reads intents.json. The challenge data includes city and location fields but no restaurant photos. The landing image and 46 dish illustrations are AI-generated examples. The mapping in `web/src/dishes.json` assigns each base dish to one tile across three local WebP grids. Portions share an illustration. Restaurant cards select a dish from each menu.
+
+The design draws on [21st’s split landing layout](https://21st.dev/community/sites?site=postmarkapp.com&section=01-section), [menu](https://21st.dev/@olewandowski1/components/menu-1) and [food carousel](https://21st.dev/@kedhareswer/components/dish-orbit-carousel) references. Codex assisted with the redesign, voice troubleshooting, Stripe sandbox and deployment configuration.
+
+Additional illustrative photos from Unsplash include [Biryani](https://images.unsplash.com/photo-1589302168068-964664d93dc0) · [Dosa](https://images.unsplash.com/photo-1668236543090-82eba5ee5976) · [Salad](https://images.unsplash.com/photo-1512621776951-a57141f2eefd) · [Curry](https://images.unsplash.com/photo-1603894584373-5ac82b2ae398) · [Noodles](https://images.unsplash.com/photo-1612929633738-8fe44f7ec841) · [Dessert](https://images.unsplash.com/photo-1606313564200-e75d5e30476c). Weather data comes from [Open-Meteo](https://open-meteo.com/).
