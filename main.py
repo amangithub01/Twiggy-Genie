@@ -166,6 +166,17 @@ class Credentials(BaseModel):
     profile: Profile = Field(default_factory=Profile)
 
 
+class SignupProfile(Profile):
+    # Guest/evaluation defaults must not silently become a new account's identity.
+    name: str = Field(min_length=1, max_length=60)
+    address: str = Field(min_length=1, max_length=250)
+    city: str
+
+
+class Signup(Credentials):
+    profile: SignupProfile
+
+
 @app.get("/health")
 @app.get("/api/health")
 def health():
@@ -187,7 +198,7 @@ def tester(profile: Profile):
 
 
 @app.post("/api/signup")
-def signup(c: Credentials):
+def signup(c: Signup):
     return account(c.email, c.password, True, c.profile)
 
 
@@ -209,6 +220,7 @@ def me():
         u = s.get(User, principal.get())
         current = {
             "profile": u.profile,
+            "city_centres": CITIES,
             "email": u.email,
             "cart": summarize(s, u).model_dump(),
             "agent": health()["agent"],

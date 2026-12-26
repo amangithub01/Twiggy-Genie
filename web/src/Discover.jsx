@@ -32,6 +32,7 @@ import { api } from "./api";
 import "@fontsource-variable/fraunces";
 import "@fontsource-variable/fraunces/wght-italic.css";
 import "./discover.css";
+import { distanceLabel } from "./Account";
 import { ExpandableTabs } from "./ExpandableTabs";
 
 const base = (name) => name.split(" (")[0];
@@ -227,11 +228,11 @@ export function Discover({
               Cart <b aria-live="polite">{count}</b>
             </button>
             <button
-              className="face"
-              aria-label="Account"
+              className={me.email ? "face" : "login-home"}
+              aria-label={me.email ? "Account" : "Log in"}
               onClick={() => open(me.email ? "Account" : "Log in")}
             >
-              {p.name.trim()[0]?.toUpperCase() || "G"}
+              {me.email ? p.name.trim()[0]?.toUpperCase() || "G" : "Log in"}
             </button>
           </div>
         </div>
@@ -403,7 +404,7 @@ export function Discover({
                       <Photo name={d.name} />
                       <span className="eta">
                         <Clock3 size={13} />
-                        {d.eta} min
+                        {d.eta} min · {distanceLabel(d)}
                       </span>
                       <button
                         className="plus"
@@ -449,7 +450,7 @@ export function Discover({
                   <div>
                     <strong>{v.name}</strong>
                     <small>
-                      {v.cuisine} · ★ {v.rating}
+                      {v.cuisine} · ★ {v.rating} · {distanceLabel(images[i])}
                     </small>
                   </div>
                   <ArrowUpRight size={18} />

@@ -79,12 +79,31 @@ def test_mandatory_auth(c):
 
 def test_account(c):
     cred = {"email": str(uuid.uuid4()) + "@example.com", "password": uuid.uuid4().hex}
-    t = c.post("/api/signup", json=cred).json()["token"]
+    profile = {
+        "name": "Test Customer",
+        "city": "Bengaluru",
+        "address": "12 Test Lane",
+        "lat": 12.94,
+        "lng": 77.62,
+    }
+    assert c.post("/api/signup", json=cred).status_code == 422
+    for field in ("name", "address"):
+        assert (
+            c.post(
+                "/api/signup", json={**cred, "profile": {**profile, field: "  "}}
+            ).status_code
+            == 422
+        )
+    t = c.post("/api/signup", json={**cred, "profile": profile}).json()["token"]
     c.headers["Authorization"] = "Bearer " + t
     assert c.get("/api/me").json()["email"] == cred["email"]
     call(c, "logout")
     assert c.get("/api/me").status_code == 401
-    assert c.post("/api/login", json=cred).status_code == 200
+    logged = c.post("/api/login", json=cred)
+    assert logged.status_code == 200
+    c.headers["Authorization"] = "Bearer " + logged.json()["token"]
+    saved = c.get("/api/me").json()["profile"]
+    assert all(saved[k] == v for k, v in profile.items())
     assert (
         c.post("/api/login", json={**cred, "password": "wrongpassword"}).status_code
         == 400
@@ -517,3 +536,38 @@ def test_chat_recovers_from_gemini_quota_error(c, monkeypatch, caplog):
     recovered, trace = turn(c, "find dosa")
     assert "search_restaurants" in trace and recovered["metrics"]["mode"] == "gemini"
     assert c.get("/api/health").json()["gemini"]["status"] == "ready"
+
+
+def test_delivery_pin_affects_distance_preview_and_tracking(c):
+    import math
+
+    from commerce import distance_km
+
+    profile = c.get("/api/me").json()["profile"]
+    old = call(c, "add_to_cart", dish_id="D0001")["items"][0]
+    before = call(c, "preview_order")
+    pin = {**profile, "lat": 13.08, "lng": 77.58, "address": "12 Test Lane"}
+    assert c.put("/api/profile", json={**pin, "lng": None}).status_code == 422
+    assert c.put("/api/profile", json={**pin, "lat": 91}).status_code == 422
+    updated = c.put("/api/profile", json=pin).json()["cart"]["items"][0]
+    assert updated["distance_km"] != old["distance_km"] and updated["eta"] != old["eta"]
+    assert (
+        abs(updated["eta"] - updated["prep_minutes"] - 3 * updated["distance_km"])
+        < 1.02
+    )
+    assert math.isclose(
+        distance_km({"lat": 0, "lng": 1}, {"lat": 0, "lng": 0}), 111.195, abs_tol=0.01
+    )
+    assert (
+        c.post(
+            "/api/place_order", json={"confirmation_id": before["confirmation_id"]}
+        ).status_code
+        == 400
+    )
+    approved = call(c, "preview_order")
+    order = call(c, "place_order", confirmation_id=approved["confirmation_id"])
+    assert c.put("/api/profile", json=profile).status_code == 200
+    tracked = call(c, "track_order", order_id=order["order_id"])
+    assert tracked["items"][0]["distance_km"] == updated["distance_km"]
+    assert tracked["address"] == "12 Test Lane, Bengaluru"
+    assert "lat" not in tracked["items"][0]

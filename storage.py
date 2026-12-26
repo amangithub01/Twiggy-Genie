@@ -118,6 +118,13 @@ class Profile(BaseModel):
     allergens: list[Allergen] = Field(default_factory=list, max_length=10)
     budget: int = Field(default=500, gt=0, le=1000000)
 
+    @field_validator("name", "address")
+    @classmethod
+    def required_text(cls, value):
+        if not value.strip():
+            raise ValueError("Enter a name and delivery address.")
+        return value.strip()
+
     @field_validator("city")
     @classmethod
     def valid_city(cls, v):

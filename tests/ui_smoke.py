@@ -47,6 +47,31 @@ def check(browser, url):
         page.keyboard.press("Escape")
         expect(button(name)).to_be_focused()
 
+    # Exercise the delivery form without creating a registered account.
+    page.context.grant_permissions(["geolocation"])
+    page.context.set_geolocation({"latitude": 19.076, "longitude": 72.8777})
+    button("Log in").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog.get_by_label("Password", exact=True)).to_have_attribute(
+        "type", "password"
+    )
+    dialog.get_by_role("button", name="Create account", exact=True).click()
+    for field in ("Full name", "Email address", "Password", "City", "Delivery address"):
+        control = (
+            dialog.get_by_role("combobox", name="City")
+            if field == "City"
+            else dialog.get_by_label(field, exact=True)
+        )
+        expect(control).to_be_visible()
+        assert control.evaluate("el => el.required")
+    button("Use my location").click()
+    expect(dialog.get_by_role("combobox", name="City")).to_have_value("Mumbai")
+    button("Remove pin").click()
+    expect(button("Use my location")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+    print("Account and optional GPS checks passed")
+
     first = heading.inner_text()
     page.get_by_role("tab", name="Overview").press("ArrowRight")
     expect(page.get_by_role("tab", name="Diet & allergens")).to_have_attribute(

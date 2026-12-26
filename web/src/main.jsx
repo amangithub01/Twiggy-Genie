@@ -19,7 +19,6 @@ import {
   ShoppingBag,
   Mic,
   Volume2,
-  VolumeX,
   Users,
   ShieldCheck,
   X,
@@ -43,10 +42,15 @@ import "@fontsource-variable/bricolage-grotesque";
 import { api, events } from "./api";
 import { Bowl, Bag } from "./Art";
 import "./style.css";
+import {
+  AccountForm,
+  GuestActions,
+  DeliveryFields,
+  distanceLabel,
+} from "./Account";
 import { useVoice } from "./Voice";
 import { Discover, Photo, covers, SpeechHint } from "./Discover";
 
-const cities = ["Bengaluru", "Mumbai", "Delhi", "Chennai", "Hyderabad", "Pune"];
 const diets = {
   veg: "Vegetarian",
   nonveg: "Non-vegetarian",
@@ -92,8 +96,9 @@ function Brand() {
     </div>
   );
 }
-function Settings({ profile, onSave }) {
+function Settings({ profile, onSave, centres, sound }) {
   const [p, set] = useState(profile);
+  const [locating, setLocating] = useState(false);
   function field(name) {
     return {
       value: p[name] ?? "",
@@ -101,9 +106,6 @@ function Settings({ profile, onSave }) {
         set({
           ...p,
           [name]: e.target.value,
-          ...(name === "city"
-            ? { lat: null, lng: null, address: "City centre" }
-            : {}),
         }),
     };
   }
@@ -111,22 +113,21 @@ function Settings({ profile, onSave }) {
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        onSave({ ...p, lat: p.lat || null, lng: p.lng || null });
+        if (!locating) onSave(p);
       }}
     >
       <label>
         Name
         <input {...field("name")} required maxLength={60} />
       </label>
+      <DeliveryFields
+        profile={p}
+        setProfile={set}
+        centres={centres}
+        locating={locating}
+        setLocating={setLocating}
+      />
       <div className="two">
-        <label>
-          City
-          <select {...field("city")}>
-            {cities.map((c) => (
-              <option key={c}>{c}</option>
-            ))}
-          </select>
-        </label>
         <label>
           Budget (₹)
           <input
@@ -137,35 +138,17 @@ function Settings({ profile, onSave }) {
             {...field("budget")}
           />
         </label>
+        <label>
+          Diet
+          <select {...field("diet")}>
+            {Object.entries(diets).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
-      <label>
-        Delivery address
-        <input required {...field("address")} />
-      </label>
-      <details>
-        <summary>Delivery coordinates · optional</summary>
-        <div className="two">
-          <label>
-            Latitude
-            <input type="number" step="any" {...field("lat")} />
-          </label>
-          <label>
-            Longitude
-            <input type="number" step="any" {...field("lng")} />
-          </label>
-        </div>
-      </details>
-      <small>ETA uses your city centre unless coordinates are provided.</small>
-      <label>
-        Diet
-        <select {...field("diet")}>
-          {Object.entries(diets).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
-        </select>
-      </label>
       <label>Allergies</label>
       <div className="chips">
         {allergens.map((a) => (
@@ -187,7 +170,19 @@ function Settings({ profile, onSave }) {
           </button>
         ))}
       </div>
-      <button className="primary full">Save preferences</button>
+      <button
+        className="voice-pref"
+        type="button"
+        role="switch"
+        aria-checked={sound.voice}
+        onClick={sound.toggle}
+      >
+        <Volume2 size={18} />
+        Read replies aloud<span>{sound.voice ? "On" : "Off"}</span>
+      </button>
+      <button className="primary full" disabled={locating}>
+        Save preferences
+      </button>
     </form>
   );
 }
@@ -219,6 +214,7 @@ function Dish({ item: initialDish, add, group, portions }) {
         )}
         <small>
           {item.restaurant} · {item.eta} min
+          {item.distance_km != null && " · " + distanceLabel(item)}
         </small>
         <small>
           {item.veg_type} · Spice {item.spice_level}/5 ·{" "}
@@ -318,7 +314,8 @@ function Explore({ add, group, run, selected }) {
             <div>
               <strong>{r.name}</strong>
               <small>
-                {r.cuisine} · ★ {r.rating} · {r.dishes.length} matches
+                {r.cuisine} · ★ {r.rating} · {distanceLabel(r.dishes[0])} ·{" "}
+                {r.dishes.length} matches
               </small>
             </div>
             <ChevronRight size={18} />
@@ -397,7 +394,10 @@ function OrderReview({ preview, cart, extra, busy, send }) {
             <strong>
               {i.quantity} × {i.name}
             </strong>
-            <small>{i.restaurant}</small>
+            <small>
+              {i.restaurant}
+              {i.distance_km != null && " · " + distanceLabel(i)}
+            </small>
           </div>
           <b>₹{i.price * i.quantity}</b>
         </div>
@@ -421,7 +421,6 @@ function OrderReview({ preview, cart, extra, busy, send }) {
 function App({ resetSession }) {
   const [me, setMe] = useState(null),
     [modal, open] = useState(""),
-    [signingIn, setSigningIn] = useState(false),
     [text, type] = useState(""),
     [messages, chat] = useState([]),
     [busy, loading] = useState(false),
@@ -659,25 +658,6 @@ function App({ resetSession }) {
       );
     });
   }
-  async function auth(e) {
-    e.preventDefault();
-    if (signingIn) return;
-    const data = Object.fromEntries(new FormData(e.target));
-    setSigningIn(true);
-    try {
-      const result = await api(modal === "Log in" ? "login" : "signup", {
-        ...data,
-        profile: p,
-      });
-      if (!result.token) throw Error("Could not sign in. Please try again.");
-      storage.setItem("twiggy", result.token);
-      resetSession();
-    } catch (err) {
-      toast(err.message);
-    } finally {
-      setSigningIn(false);
-    }
-  }
   const picks = (weather) =>
     run(async () => {
       showChat();
@@ -724,22 +704,34 @@ function App({ resetSession }) {
           </button>
         ))}
       </nav>
+      <details className="meal-tools">
+        <summary>Meal suggestions</summary>
+        <button disabled={busy} onClick={() => picks(false)}>
+          <Sun size={17} />
+          For this time of day
+        </button>
+        <button disabled={busy} onClick={() => picks(true)}>
+          <CloudSun size={17} />
+          For today's weather
+        </button>
+      </details>
       <div className="sidebottom">
         <div className="mode">
           <i />
           {me.agent === "Local" ? "Local assistant" : "Gemini assistant"}
         </div>
-        <button
-          className="person"
-          onClick={() => open(me.email ? "Account" : "Log in")}
-        >
-          <span className="avatar">{p.name[0]?.toUpperCase()}</span>
-          <div>
-            <strong>{p.name}</strong>
-            <small>{me.email || "Sign in or register"}</small>
-          </div>
-          <ChevronRight size={16} />
-        </button>
+        {me.email ? (
+          <button className="person" onClick={() => open("Account")}>
+            <span className="avatar">{p.name[0]?.toUpperCase()}</span>
+            <div>
+              <strong>{p.name}</strong>
+              <small>{me.email}</small>
+            </div>
+            <ChevronRight size={16} />
+          </button>
+        ) : (
+          <GuestActions open={open} />
+        )}
       </div>
     </>
   );
@@ -785,7 +777,10 @@ function App({ resetSession }) {
                 <Photo name={i.name} />
                 <div>
                   <strong>{i.name}</strong>
-                  <small>{i.restaurant}</small>
+                  <small>
+                    {i.restaurant}
+                    {i.distance_km != null && " · " + distanceLabel(i)}
+                  </small>
                 </div>
               </div>
               <div className="row">
@@ -818,6 +813,18 @@ function App({ resetSession }) {
             Total <strong>₹{c.total}</strong>
           </div>
           <p>Estimated delivery · {c.eta} min</p>
+          <button className="delivery-link" onClick={() => open("Preferences")}>
+            <MapPin size={16} />
+            <span>
+              {p.lat == null
+                ? "Distance from city centre"
+                : "Distance from delivery pin"}
+              <small>
+                {p.address}, {p.city}
+              </small>
+            </span>
+            <ChevronRight size={15} />
+          </button>
           <div className="safe">
             <ShieldCheck size={17} /> Diet and listed allergens checked
           </div>
@@ -895,9 +902,28 @@ function App({ resetSession }) {
           #{o.order_id.slice(0, 8)} ·{" "}
           {new Date(o.created * 1000).toLocaleTimeString()}
         </small>
+        {o.status !== "CANCELLED" && (
+          <div className="order-steps" aria-label="Simulated order progress">
+            {[
+              "PLACED",
+              "ACCEPTED",
+              "PREPARING",
+              "OUT_FOR_DELIVERY",
+              "DELIVERED",
+            ].map((stage, index, steps) => (
+              <span key={stage} data-done={index <= steps.indexOf(o.status)} />
+            ))}
+          </div>
+        )}
+        <small>Simulated delivery · Original estimate {o.eta} min</small>
         {o.items.map((i) => (
           <div key={i.id}>
             {i.quantity} × {i.name}
+            {i.distance_km != null && (
+              <small>
+                {i.restaurant} · {distanceLabel(i)} to destination
+              </small>
+            )}
           </div>
         ))}
         <b>₹{o.total}</b>
@@ -976,35 +1002,17 @@ function App({ resetSession }) {
               </button>
               <button className="location" onClick={() => open("Preferences")}>
                 <MapPin size={18} />
-                {p.city}
+                <span>
+                  {p.city}
+                  <small>
+                    {p.lat != null
+                      ? "Delivery pin saved"
+                      : "Set delivery location"}
+                  </small>
+                </span>
                 <ChevronDown size={15} />
               </button>
               <div className="headtools">
-                <button
-                  className="icon"
-                  title="Meal picks for now"
-                  aria-label="Meal picks for now"
-                  onClick={() => picks(false)}
-                >
-                  <Sun size={19} />
-                </button>
-                <button
-                  className="icon"
-                  title="Weather picks"
-                  aria-label="Weather picks"
-                  onClick={() => picks(true)}
-                >
-                  <CloudSun size={20} />
-                </button>
-                <button
-                  className="icon"
-                  aria-label="Read replies aloud"
-                  title="Read replies aloud"
-                  onClick={sound.toggle}
-                  aria-pressed={voice}
-                >
-                  {voice ? <Volume2 size={20} /> : <VolumeX size={20} />}
-                </button>
                 <button
                   className="icon smallcart"
                   aria-label={
@@ -1175,10 +1183,11 @@ function App({ resetSession }) {
                   disabled={busy}
                 >
                   {busy ? (
-                    <div role="status" className="connecting">
-                      <LoaderCircle size={18} className="spin" />
-                      Connecting to Twiggy…
-                    </div>
+                    <LoaderCircle
+                      size={18}
+                      className="spin"
+                      aria-label="Waiting for Genie"
+                    />
                   ) : (
                     <ArrowUp size={22} />
                   )}
@@ -1217,7 +1226,7 @@ function App({ resetSession }) {
                   <ShoppingBag size={21} /> Your cart <span>{count}</span>
                 </h2>
               ) : (
-                <h2>{modal}</h2>
+                <h2>{modal === "Sign up" ? "Create account" : modal}</h2>
               )}
               {modal === "Your cart" && (
                 <button
@@ -1253,6 +1262,8 @@ function App({ resetSession }) {
             {modal === "Preferences" && (
               <Settings
                 profile={p}
+                centres={me.city_centres}
+                sound={sound}
                 onSave={(v) =>
                   run(async () => {
                     setMe(await api("profile", v, "PUT"));
@@ -1343,50 +1354,29 @@ function App({ resetSession }) {
               </>
             )}
             {["Log in", "Sign up"].includes(modal) && (
-              <form key={modal} onSubmit={auth}>
-                <p>
-                  Save your preferences and future orders. Your guest cart stays
-                  in the guest session.
-                </p>
-                <label>
-                  Email
-                  <input
-                    name="email"
-                    type="email"
-                    autoComplete="email"
-                    required
-                  />
-                </label>
-                <label>
-                  Password
-                  <input
-                    name="password"
-                    autoComplete={
-                      modal === "Log in" ? "current-password" : "new-password"
-                    }
-                    minLength="8"
-                    type="password"
-                    placeholder="At least 8 characters"
-                    required
-                  />
-                </label>
-                <button disabled={signingIn} className="primary full">
-                  {signingIn ? "Please wait…" : modal}
-                </button>
-                <button
-                  type="button"
-                  className="browse"
-                  onClick={() =>
-                    open(modal === "Log in" ? "Sign up" : "Log in")
-                  }
-                >
-                  {modal === "Log in" ? "Create account" : "Back to login"}
-                </button>
-              </form>
+              <AccountForm
+                key={modal}
+                signup={modal === "Sign up"}
+                me={me}
+                open={open}
+                resetSession={resetSession}
+              />
             )}
             {modal === "Account" && (
               <>
-                <p>{me.email}</p>
+                <div className="account-details">
+                  <strong>{p.name}</strong>
+                  <small>{me.email}</small>
+                  <p>
+                    <MapPin size={15} /> {p.address}, {p.city}
+                  </p>
+                  <button
+                    className="browse"
+                    onClick={() => open("Preferences")}
+                  >
+                    Edit delivery details <ChevronRight size={15} />
+                  </button>
+                </div>
                 <button
                   className="primary"
                   onClick={() =>

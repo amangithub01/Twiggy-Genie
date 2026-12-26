@@ -35,7 +35,7 @@ Start at `/` to explore up to six featured dishes from open restaurants in your 
 
 The region selector changes the delivery city. Open a menu to choose a portion and add it to the cart. Select **Ask Genie** or visit `/#chat` for the conversation and tool trace.
 
-1. A new browser opens as a fresh guest. No shared credentials are required. Select Guest → Create account to test signup and subsequent email login. Guest orders stay in their original session.
+1. A new browser opens as a fresh guest. No shared credentials are required. In Genie chat select **Create account** in the sidebar or mobile menu. On Discover, select **Log in** and then **Create account**. Enter your name, email, password, city and delivery address. Use your email and password for subsequent logins. Guest orders stay in their original session.
 2. Open Preferences. Select Bengaluru, vegetarian, peanut allergy and ₹500 budget. Save. Coordinates are optional.
 3. Ask “Order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I am vegetarian”. Expand the tool calls. Ask “make it two”. The total should rise above budget. Say “yes” twice to authorize the simulated order. Try “track order” and then “cancel last order” before dispatch.
 4. Start a new chat and try “something nice” or “make it two” with an empty cart. Try “bhai 300 ke andar kuch spicy veg khana order kar do peanuts nahi”. New chat resets the dialogue, keeping any existing cart.
@@ -44,6 +44,12 @@ The region selector changes the delivery city. Open a menu to choose a portion a
 ### Built-in authentication
 
 Twiggy handles sign-up and login in FastAPI using Argon2 password hashes and 24-hour sessions. Set `DATABASE_URL` on your backend to persist accounts and orders in PostgreSQL. Guest access and the evaluator endpoint remain separate from registered accounts.
+
+### Delivery location and estimates
+
+Open **Preferences** or select the city above the chat. On HTTPS or localhost, **Use my location** requests a single browser location. Twiggy matches the nearest supported city within 60 km. Check the city, enter your street address, then save. To change or clear a saved pin, select **Update GPS** or **Remove pin** and save again. If permission is denied or you are outside the supported area, select a city and enter the address manually.
+
+Distances are straight-line estimates from each restaurant to the pin, or to the city centre if no pin is saved. The street address is a label and is not geocoded. Delivery time includes preparation plus three minutes per kilometre. **My orders** shows simulated progress and preserves the distance at checkout. There is no live courier feed.
 
 ### Modes and secrets
 
@@ -107,7 +113,7 @@ python smoke_mcp.py http://127.0.0.1:8000
 python evaluate.py --url http://127.0.0.1:8000 --output results.json
 ```
 
-For an optional browser check, run these commands with the local server running and at least two featured dishes available in the guest city. It resizes the page across nine widths and checks keyboard focus, dish selection, preview expiry and declining an order. The check uses a fresh guest and never confirms a purchase.
+For an optional browser check, run these commands with the local server running and at least two featured dishes available in the guest city. It resizes the page across nine widths and checks keyboard focus, registration fields, GPS pin selection and removal, dish selection, preview expiry and declining an order. The check uses a fresh guest and never confirms a purchase.
 
 ```sh
 python -m pip install playwright

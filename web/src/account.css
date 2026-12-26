@@ -1,0 +1,330 @@
+.guest-actions {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.guest-actions .primary,
+.login-link,
+.login-home {
+  font-size: 14px;
+  min-height: 42px;
+  font-weight: 700;
+  border-radius: 13px;
+}
+.login-link,
+.login-home {
+  border: 1px solid #dedad3;
+  color: #40372f;
+  background: white;
+}
+.login-home {
+  padding-inline: 14px;
+  white-space: nowrap;
+}
+.login-link:hover,
+.login-home:hover {
+  background: var(--tint);
+  color: #a93412;
+}
+.meal-tools {
+  margin: 6px 0 0;
+  color: #625c55;
+  font-size: 13px;
+  border-top: 1px solid var(--line);
+  padding: 12px 4px 0;
+}
+.meal-tools summary {
+  padding: 8px 4px;
+  font-weight: 600;
+}
+.meal-tools button {
+  padding: 11px 4px;
+  display: flex;
+  justify-content: flex-start;
+  text-align: left;
+}
+aside > *,
+.app .sidebottom {
+  flex-shrink: 0;
+}
+.app .sidebottom {
+  padding-top: 18px;
+}
+.location span {
+  text-align: left;
+}
+.location small {
+  display: block;
+  margin-top: 2px;
+  font-weight: 450;
+  color: #6c655a;
+}
+.account-form .form-note {
+  margin: 0 0 16px;
+  font-size: 14px;
+  color: #665e55;
+}
+.account-form input,
+.delivery-fields input,
+.delivery-fields select {
+  min-height: 44px;
+  font-size: 15px;
+  font-weight: 400;
+  padding: 10px 12px;
+  border-color: #dbd7cf;
+  background: white;
+}
+.account-form input::placeholder,
+.delivery-fields input::placeholder {
+  color: #827b73;
+}
+.password-field {
+  position: relative;
+}
+.password-field input {
+  padding-right: 48px;
+}
+.password-field button {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 43px;
+  height: 42px;
+  color: #675e56;
+  border-radius: 11px;
+}
+.password-field button:hover {
+  background: #fff2e9;
+}
+.delivery-fields {
+  border-top: 1px solid var(--line);
+  margin-top: 20px;
+  padding-top: 16px;
+}
+.delivery-heading,
+.gps-button,
+.pin-saved,
+.form-switch,
+.account-details p,
+.delivery-link,
+.voice-pref {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.delivery-heading {
+  font-weight: 700;
+  font-size: 16px;
+}
+.delivery-heading svg,
+.delivery-link svg:first-child {
+  color: #c3380d;
+}
+.pin-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: end;
+  gap: 12px;
+}
+.pin-row label {
+  min-width: 0;
+}
+.gps-button {
+  min-height: 44px;
+  margin-bottom: 5px;
+  border-radius: 12px;
+  background: #fff3e9;
+  border: 1px solid #f5d4bd;
+  color: #a2310c;
+  font-size: 14px;
+  font-weight: 700;
+}
+.gps-button:hover {
+  background: #ffe7d4;
+  color: #8d260a;
+}
+.gps-button.pinned {
+  background: #f0f7ed;
+  color: #235f37;
+  border-color: #c2dcbf;
+}
+.pin-status small,
+.coords summary {
+  font-size: 13px;
+  color: #675e56;
+  line-height: 1.45;
+}
+.pin-status small {
+  display: block;
+  margin-top: 4px;
+}
+.pin-status .pin-notice,
+.account-form [role="alert"] {
+  color: #a33412;
+}
+.pin-saved {
+  font-size: 13px;
+  color: #24683e;
+  min-height: 30px;
+}
+.pin-saved button {
+  margin-left: auto;
+  font-weight: 650;
+  color: #883a1e;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  min-height: 32px;
+}
+.coords {
+  margin: 0;
+}
+.coords summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+.coords .two label {
+  margin-top: 3px;
+}
+.account-form .primary {
+  min-height: 46px;
+}
+.form-switch {
+  justify-content: center;
+  flex-wrap: wrap;
+  font-size: 14px;
+  color: #625c55;
+  gap: 6px;
+  margin-top: 10px;
+}
+.form-switch button {
+  font-weight: 700;
+  color: #ac310c;
+  min-height: 36px;
+}
+.account-details {
+  margin-bottom: 16px;
+  overflow-wrap: anywhere;
+}
+.account-details small {
+  display: block;
+  margin-top: 4px;
+}
+.account-details p {
+  color: #4e4c42;
+  align-items: start;
+}
+.account-details p svg {
+  margin-top: 4px;
+}
+.delivery-link {
+  font-size: 13px;
+  color: #50493f;
+  line-height: 1.4;
+  text-align: left;
+  justify-content: flex-start;
+  width: 100%;
+  padding: 8px 0;
+}
+.delivery-link span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.delivery-link small {
+  display: block;
+}
+.order-steps {
+  display: flex;
+  gap: 4px;
+  margin: 12px 0 8px;
+}
+.order-steps span {
+  height: 5px;
+  flex: 1;
+  border-radius: 6px;
+  background: #eee9df;
+}
+.order-steps [data-done="true"] {
+  background: #328051;
+}
+.voice-pref {
+  width: 100%;
+  padding-block: 14px;
+  margin-top: 16px;
+  justify-content: start;
+  border-block: 1px solid var(--line);
+  font-size: 14px;
+  font-weight: 600;
+}
+.voice-pref span {
+  margin-left: auto;
+  padding: 5px 13px;
+  border-radius: 18px;
+  background: #eeeae6;
+  color: #5b5149;
+}
+.voice-pref[aria-checked="true"] span {
+  background: #ddf1d4;
+  color: #205d32;
+}
+@media (max-width: 1080px) {
+  .login-home {
+    padding-inline: 10px;
+  }
+}
+@media (max-width: 710px) {
+  .login-home {
+    font-size: 12px;
+    min-height: 35px;
+    padding-inline: 7px;
+  }
+  .mast .usernav {
+    gap: 5px;
+  }
+  .account-form input,
+  .delivery-fields input,
+  .delivery-fields select {
+    font-size: 16px;
+  }
+}
+@media (max-width: 455px) {
+  .pin-row {
+    gap: 8px;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .gps-button {
+    padding: 0 10px;
+    gap: 5px;
+    font-size: 13px;
+  }
+  .pin-row select {
+    padding-inline: 7px;
+  }
+  .mast .brand {
+    font-size: 18px;
+  }
+}
+@media (max-width: 406px) {
+  .mast .brand span {
+    display: none;
+  }
+  .mast .brand {
+    font-size: 17px;
+  }
+}
+@media (max-width: 365px) {
+  .mast .city svg:first-child {
+    display: none;
+  }
+  .mast .brand {
+    font-size: 15px;
+    letter-spacing: -0.8px;
+  }
+  .mast .basket {
+    padding: 0 6px;
+  }
+  .pin-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

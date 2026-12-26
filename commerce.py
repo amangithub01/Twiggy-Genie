@@ -47,6 +47,7 @@ class Item(BaseModel):
     prep_minutes: int
     eta: int
     restaurant: str
+    distance_km: float | None = None  # Older saved orders predate pin distances.
     quantity: int = 1
 
 
@@ -99,16 +100,21 @@ def can_eat(d, diet, allergens):
     )
 
 
-def travel(r, p):
+def distance_km(r, p):
     a, b = CITIES[p["city"]] if p["lat"] is None else (p["lat"], p["lng"])
     lat, lon, x, y = map(radians, (a, b, r["lat"], r["lng"]))
     h = sin((x - lat) / 2) ** 2 + cos(lat) * cos(x) * sin((y - lon) / 2) ** 2
-    return ceil(3 * 12742 * asin(sqrt(min(1, h))))
+    return 12742 * asin(sqrt(min(1, h)))
 
 
 def item(d, r, p, q=1):
+    km = distance_km(r, p)
     return Item(
-        **d, restaurant=r["name"], eta=d["prep_minutes"] + travel(r, p), quantity=q
+        **d,
+        restaurant=r["name"],
+        distance_km=round(km, 2),
+        eta=d["prep_minutes"] + ceil(3 * km),
+        quantity=q,
     )
 
 
