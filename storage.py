@@ -25,8 +25,6 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Session, declarative_base
 
-import supabase_auth
-
 ROOT = Path(__file__).resolve().parent
 load_dotenv(ROOT / ".env")
 url = os.getenv("DATABASE_URL") or "sqlite:///" + str(ROOT / "twiggy.db")
@@ -179,31 +177,8 @@ def issue(s, u):
     return {"token": token}
 
 
-def external_account(email, password, signup, profile):
-    subject = supabase_auth.authenticate(email, password, signup)
-    if subject is None:
-        return {"confirmation_required": True}
-
-    # Never use an email match to inherit someone else's cart or order history.
-    uid = "sb:" + digest(supabase_auth.project()) + ":" + subject
-    with Session(engine) as s, s.begin():
-        u = s.get(User, uid)
-        if s.scalar(select(User.id).where(User.email == email, User.id != uid)):
-            raise RuleError(
-                "A different account already uses this email. Contact support."
-            )
-        if u is None:
-            u = User(id=uid, email=email, profile=profile.model_dump())
-            s.add(u)
-        elif u.email != email:
-            u.email = email
-        return issue(s, u)
-
-
 def account(email, password, signup, profile):
     email = email.strip().lower()
-    if supabase_auth.enabled():
-        return external_account(email, password, signup, profile)
     with Session(engine) as s, s.begin():
         u = s.scalar(select(User).filter_by(email=email))
         if signup:
@@ -226,19 +201,6 @@ def account(email, password, signup, profile):
 
 def identify(token):
     with Session(engine) as s:
-        identity = s.execute(
-            select(User.id, User.email)
-            .join(Login, Login.user_id == User.id)
-            .where(Login.id == digest(token), Login.expires > time.time())
-        ).first()
-        if not identity:
-            return None
-        user_id, email = identity
-        if email is None:  # Guest and evaluator sessions are independent.
-            return user_id
-        if supabase_auth.enabled():
-            if user_id.startswith("sb:" + digest(supabase_auth.project()) + ":"):
-                return user_id
-        elif not user_id.startswith("sb:"):
-            return user_id
-        return None
+        login = s.get(Login, digest(token))
+        if login and login.expires > time.time():
+            return login.user_id

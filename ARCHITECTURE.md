@@ -11,9 +11,8 @@ flowchart TD
     B -->|MCP Python ClientSession| C[Streamable HTTP /mcp]
     G[External MCP client] -->|Bearer token| C
     C --> H[Commerce functions and policy checks]
-    D -->|Sign-up and login only| AUTH[Supabase Auth]
     D --> H
-    H --> I[(Separate PostgreSQL or local SQLite)]
+    H --> I[(PostgreSQL or SQLite)]
     I --> J[Status computed from elapsed time]
     J -->|SSE| A
     A -->|Confirmed order ID| K[Payments API]
@@ -26,8 +25,7 @@ flowchart TD
 
 | File | Responsibility |
 | --- | --- |
-| supabase_auth.py | Email and password exchange with Supabase Auth over HTTPS |
-| storage.py | Schema, seed, identity mapping, local Argon2 demo, opaque session tokens |
+| storage.py | Schema, seed, Argon2 passwords, opaque session tokens |
 | commerce.py | Typed tools, filters, distance, cart, atomic checkout, tracking |
 | main.py | HTTP boundaries, REST adapters, startup, auth, event streams and shared links |
 | retrieval.py | Character bigram and trigram TF-IDF across the distinct base dish names |
@@ -41,8 +39,7 @@ flowchart TD
 ## Data model
 
 - **Restaurant → Dish** uses the catalogue IDs and the restaurant foreign key. The immutable data stays in JSON on each row. The import checks counts, uniqueness and the restaurant references.
-- **Hosted sign-in** sends only email and password to Supabase Auth. A verified response binds the app user to the project and Supabase user UUID. Pending sign-ups receive no Twiggy session. The app database stores the email, profile, sessions, carts and orders separately. Supabase passwords and provider tokens are never saved there. Guests and MCP evaluators use isolated app identities.
-- **User → Login** is one to many. Sessions last 24 hours. The database stores a SHA-256 digest of an opaque random token. App logout revokes the current Twiggy session. Disabling an account in Supabase does not immediately revoke existing Twiggy sessions. Only the offline login option stores Argon2 password hashes. Login context holds the last choices, constraints and pending confirmation. The web demo stores the bearer in local storage. Protect against XSS and move production sessions to hardened cookies with CSRF protection.
+- **User → Login** is one to many. Sessions last 24 hours. The database stores a SHA-256 digest of an opaque random token. Passwords use Argon2. Login context holds the last choices, constraints and pending confirmation. The web demo stores the bearer in local storage. Protect against XSS and move production sessions to hardened cookies with CSRF protection.
 - **User → Cart** is one current cart embedded in the user row as dish ID to quantity. One row simplifies locking for this catalogue size. The server looks up current prices and dietary flags for every change. Multiple venues in one city are allowed. The displayed estimate is the slowest item assuming parallel preparation and travel. The simulation charges no delivery fees or taxes.
 - **User → Order** is one to many. Orders store a snapshot of approved lines, prices, address and ETA. Queries include both user ID and order ID. Existing receipts survive cart changes.
 - **Group links** are one-hour high-entropy capabilities stored as digests. The URL fragment is read by the browser. Logged-in guests can only contribute eligible items through that link. Both profiles are checked. A contribution invalidates the host preview. Only the owner checks out. Replacing or revoking the link, updating the profile or completing checkout disables the old link.

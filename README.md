@@ -41,16 +41,17 @@ The region selector changes the delivery city. Open a menu to choose a portion a
 4. Start a new chat and try “something nice” or “make it two” with an empty cart. Try “bhai 300 ke andar kuch spicy veg khana order kar do peanuts nahi”. New chat resets the dialogue, keeping any existing cart.
 5. Open another browser profile for an independent cart. A group host can copy a private link. Friends open that link, select the same city, browse restaurants and use the Group add button. Chat checkout always belongs to the signed-in user. A friend cannot check out the host's cart.
 
+### Built-in authentication
+
+Twiggy handles sign-up and login in FastAPI using Argon2 password hashes and 24-hour sessions. Set `DATABASE_URL` on your backend to persist accounts and orders in PostgreSQL. Guest access and the evaluator endpoint remain separate from registered accounts.
+
 ### Modes and secrets
 
 Copy `.env.example` to `.env` only when changing settings. Never commit the resulting file. Restart after changes.
 
 | Setting | Behaviour |
 | --- | --- |
-| AUTH_PROVIDER | Set to `supabase` for hosted sign-up and login. Render always requires Supabase Auth for these flows. Leave all three auth settings blank for the offline demo. |
-| SUPABASE_URL | Supabase project URL for authentication only, such as `https://<project-ref>.supabase.co`. |
-| SUPABASE_PUBLISHABLE_KEY | Project publishable key starting with `sb_publishable_`. Configure on the API host. |
-| DATABASE_URL | Blank uses SQLite. For hosting use a separate PostgreSQL provider such as Neon with a URL like `postgresql://USER:PASSWORD@HOST/DB?sslmode=require`. |
+| DATABASE_URL | Blank uses SQLite. For hosting use a PostgreSQL URL such as `postgresql://USER:PASSWORD@HOST/DB?sslmode=require`. |
 | ALLOWED_HOSTS | Comma-separated public hostnames without scheme, path or port. localhost and 127.0.0.1 work by default. |
 | ALLOWED_ORIGINS | Exact extra browser origins, if needed. Prefer a same-origin web client and an external SDK client. |
 | GEMINI_API_KEY | Blank runs local rules and character-level TF-IDF. Set on the server to enable Gemini function calling on free-text search turns. Those messages go to Google. |
@@ -117,7 +118,7 @@ The evaluator creates isolated guest users, streams the supplied text through Ge
 | Mean MCP tool calls per task | 2.23 |
 | Mean task time including follow-up turns, excluding token creation | 267 ms |
 | Model API cost for the full local run | USD 0 |
-| Regression tests in a clean SQLite environment | 22/22 (Supabase Auth responses simulated) |
+| Regression tests in a clean SQLite environment | 19/19 |
 | External SDK smoke test | 8/8 tools |
 
 These results apply to local mode, with test data the developer could inspect. They do not estimate a hidden score or Gemini performance. Cases 5 and 29 require biryani in Pune, case 15 requires chicken biryani in Delhi, and 20 and 34 require desserts in Mumbai and Hyderabad. The supplied catalogue has no such dishes in those cities. The runner counts missing items or required previews as failures. Genie asks before suggesting other options. It never silently ships from another city. Case 6 names an absent restaurant. A separate regression checks that the real injected description on R007 is excluded. The high-value branch is also tested with a real available dish in a separate regression.

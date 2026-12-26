@@ -316,21 +316,9 @@ function Explore({ add, group, run, selected }) {
     </>
   );
 }
-// Supabase confirmation links may return tokens in the URL fragment.
-// Remove them immediately. Only a server-verified login starts a Twiggy session.
-function readAuthNotice() {
-  const fragment = new URLSearchParams(location.hash.slice(1));
-  if (!fragment.has("access_token") && !fragment.has("error_code")) return "";
-  history.replaceState(null, "", location.pathname + location.search);
-  return fragment.has("error_code")
-    ? "This confirmation link could not be used. Check your latest email."
-    : "Please log in with your confirmed email.";
-}
-const authNotice = readAuthNotice();
-
-function App({ resetSession, notice }) {
+function App({ resetSession }) {
   const [me, setMe] = useState(null),
-    [modal, open] = useState(notice ? "Log in" : ""),
+    [modal, open] = useState(""),
     [signingIn, setSigningIn] = useState(false),
     [text, type] = useState(""),
     [messages, chat] = useState([]),
@@ -537,10 +525,6 @@ function App({ resetSession, notice }) {
         ...data,
         profile: p,
       });
-      if (result.confirmation_required) {
-        open("Check your email");
-        return;
-      }
       if (!result.token) throw Error("Could not sign in. Please try again.");
       storage.setItem("twiggy", result.token);
       resetSession();
@@ -1175,24 +1159,8 @@ function App({ resetSession, notice }) {
                 </button>
               </>
             )}
-            {modal === "Check your email" && (
-              <>
-                <p>
-                  If you’re new, follow the confirmation link in your inbox
-                  before logging in. Already registered? Log in with your
-                  existing password.
-                </p>
-                <button className="primary full" onClick={() => open("Log in")}>
-                  Go to login
-                </button>
-              </>
-            )}
             {["Log in", "Sign up"].includes(modal) && (
               <form key={modal} onSubmit={auth}>
-                {notice && modal === "Log in" && <p role="status">{notice}</p>}
-                {me.auth_provider === "supabase" && (
-                  <small>Sign-in by Supabase Auth</small>
-                )}
                 <p>
                   Save your preferences and future orders. Your guest cart stays
                   in the guest session.
@@ -1264,12 +1232,6 @@ function App({ resetSession, notice }) {
 // Reset private UI and stream state even if storage is limited to this tab.
 function SessionRoot() {
   const [generation, change] = useState(0);
-  return (
-    <App
-      key={generation}
-      notice={generation ? "" : authNotice}
-      resetSession={() => change((n) => n + 1)}
-    />
-  );
+  return <App key={generation} resetSession={() => change((n) => n + 1)} />;
 }
 createRoot(document.querySelector("#root")).render(<SessionRoot />);

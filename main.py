@@ -25,7 +25,6 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import agent
 import payments
-import supabase_auth
 from commerce import (
     TOOLS,
     edit,
@@ -193,7 +192,6 @@ def me():
         current = {
             "profile": u.profile,
             "email": u.email,
-            "auth_provider": "supabase" if supabase_auth.enabled() else "local",
             "cart": summarize(s, u).model_dump(),
             "agent": health()["agent"],
             "stripe": payments.info(s),
