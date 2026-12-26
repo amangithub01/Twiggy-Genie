@@ -49,6 +49,7 @@ def run(monkeypatch, payload, status=200):
 @pytest.mark.parametrize(
     ("status", "message", "reason"),
     [
+        (400, "Thinking level not supported for model", "unsupported_thinking_config"),
         (400, "API_KEY_INVALID", "invalid_api_key"),
         (403, "Your API key was reported as leaked", "api_key_reported_leaked"),
         (403, "API_KEY_SERVICE_BLOCKED", "api_key_restricted"),
@@ -286,6 +287,7 @@ def test_model_switch_and_cache(monkeypatch, replacement_code):
     else:
         assert metrics["mode"] == "local fallback"
         assert health()["gemini"]["http_status"] == replacement_code
+        assert bool(health()["gemini"]["cooldown_models"]) == (replacement_code >= 500)
 
 
 def test_timeout_only_switches_on_next_request(monkeypatch):
@@ -301,7 +303,7 @@ def test_timeout_only_switches_on_next_request(monkeypatch):
             )
         assert (
             kwargs["json"]["generationConfig"]["thinkingConfig"]["thinkingLevel"]
-            == "MINIMAL"
+            == "LOW"
         )
         if "3.8-flash" in url:
             raise httpx.ReadTimeout("timeout")

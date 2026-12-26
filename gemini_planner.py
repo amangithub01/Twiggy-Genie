@@ -167,6 +167,8 @@ def api_reason(response):
             return "model_access_denied"
         if "not found for api version" in body:
             return "model_unavailable_for_api_version"
+    if code == 400 and "thinking" in body:
+        return "unsupported_thinking_config"
     if code == 404 or ("model" in body and "not supported" in body):
         return "model_not_found_or_unsupported"
     if code == 403:
@@ -245,16 +247,26 @@ async def generate(client, key, model, payload, route):
             request = {
                 **payload,
                 "generationConfig": {
-                    "thinkingConfig": {"thinkingLevel": "MINIMAL"},
+                    "thinkingConfig": {"thinkingLevel": "LOW"},
                     "maxOutputTokens": 1024,
                 },
             }
         try:
-            return await client.post(
+            response = await client.post(
                 f"{MODELS_URL}/{name}:generateContent",
                 headers={"x-goog-api-key": key},
                 json=request,
             )
+            if name != model and (
+                response.status_code >= 500
+                or (
+                    response.status_code == 400
+                    and api_reason(response)
+                    in {"unsupported_thinking_config", "model_not_found_or_unsupported"}
+                )
+            ):
+                _cooldown[name] = time.monotonic() + 300
+            return response
         except httpx.TimeoutException:
             # A timed-out generation could have been billed. Only route the NEXT
             # request elsewhere, and never rotate around auth or quota failures.
