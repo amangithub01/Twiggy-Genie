@@ -308,6 +308,9 @@ def test_stripe_amount_isolation_replay(c, monkeypatch):
         len(calls) == 1
         and calls[0]["line_items"][0]["price_data"]["unit_amount"] == 34300
     )
+    assert calls[0]["metadata"]["application"] == "twiggy_genie"
+    session.url = "https://example.org/redirect"
+    assert c.post("/api/stripe/checkout", json=body).status_code == 400
     check = {"session_id": session.id}
     assert not call(c, "stripe/verify", **check)["paid"]
     assert c.post("/api/stripe/verify", json=check, headers=other).status_code == 400
@@ -330,8 +333,6 @@ def test_signed_stripe_events(c, monkeypatch):
     monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", "mocksecret")
     monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_example")
     monkeypatch.setenv("PUBLIC_BASE_URL", "https://example.org")
-    with Session(engine) as s, s.begin():
-        s.add(Payment(user_id=s.get(Order, oid).user_id, order_id=oid, session_id=sid))
     event = {
         "object": "event",
         "type": "checkout.session.completed",
@@ -339,6 +340,7 @@ def test_signed_stripe_events(c, monkeypatch):
             "object": {
                 "object": "checkout.session",
                 "id": sid,
+                "metadata": {"application": "twiggy_genie"},
                 "client_reference_id": oid,
                 "amount_total": 34300,
                 "currency": "inr",
@@ -355,6 +357,15 @@ def test_signed_stripe_events(c, monkeypatch):
         b"mocksecret", f"{ts}.{body}".encode(), hashlib.sha256
     ).hexdigest()
     assert c.post("/api/stripe/webhook", content=body).status_code == 400
+    early = c.post(
+        "/api/stripe/webhook",
+        content=body,
+        headers={"stripe-signature": f"t={ts},v1={signature}"},
+    )
+    assert early.status_code == 503
+    assert oid not in c.get("/api/me").json()["stripe"]["paid"]
+    with Session(engine) as s, s.begin():
+        s.add(Payment(user_id=s.get(Order, oid).user_id, order_id=oid, session_id=sid))
     for _ in range(2):
         assert (
             c.post(

@@ -59,6 +59,16 @@ def client():
     return stripe.StripeClient(config[0], max_network_retries=1).v1.checkout.sessions
 
 
+def checkout_link(session):
+    if (
+        session.livemode is not False
+        or not session.url
+        or not session.url.startswith("https://checkout.stripe.com/")
+    ):
+        raise RuleError("Unexpected payment destination.")
+    return {"url": session.url}
+
+
 def verify(db, payment, session):
     from storage import Order
 
@@ -99,7 +109,7 @@ def checkout(body: Checkout):
                 if verified["paid"]:
                     return verified
                 if old.status == "open":
-                    return {"url": old.url}
+                    return checkout_link(old)
                 if old.status != "expired":
                     raise RuleError("Payment is processing.")
             items = [
@@ -117,6 +127,7 @@ def checkout(body: Checkout):
                 {
                     "mode": "payment",
                     "client_reference_id": order.id,
+                    "metadata": {"application": "twiggy_genie"},
                     "payment_method_types": ["card"],
                     "line_items": items,
                     "success_url": base + "/?checkout={CHECKOUT_SESSION_ID}",
@@ -131,17 +142,12 @@ def checkout(body: Checkout):
                 502,
                 "Stripe checkout unavailable. Check test credentials and try again.",
             ) from None
-        if (
-            session.livemode
-            or not session.url
-            or not session.url.startswith("https://checkout.stripe.com/")
-        ):
-            raise RuleError("Unexpected payment destination.")
+        link = checkout_link(session)
         if not payment:
             payment = Payment(order_id=order.id, user_id=order.user_id)
             db.add(payment)
         payment.session_id = session.id
-        return {"url": session.url}
+        return link
 
 
 class Return(BaseModel):
@@ -183,4 +189,8 @@ async def webhook(request: Request):
             payment = db.scalar(select(Payment).filter_by(session_id=session.id))
             if payment:
                 verify(db, payment, session)
+            elif getattr(getattr(session, "metadata", None), "application", None) == "twiggy_genie":
+                # Checkout can finish before our session mapping commits.
+                # Ask Stripe to retry without accepting an unbound payment.
+                raise HTTPException(503, "Waiting for the checkout record.")
     return {"received": True}
