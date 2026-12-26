@@ -17,6 +17,7 @@ def configured(monkeypatch):
     monkeypatch.setenv("GEMINI_MODEL", " models/gemini-2.5-flash ")
     monkeypatch.setattr(gemini_planner, "_last_check", {})
     monkeypatch.setattr(gemini_planner, "_catalog", None)
+    monkeypatch.setattr(gemini_planner, "_stable_check", None)
 
     async def get_models(client, url, **kwargs):
         assert url == gemini_planner.MODELS_URL
@@ -51,6 +52,12 @@ def run(monkeypatch, payload, status=200):
         (403, "Your API key was reported as leaked", "api_key_reported_leaked"),
         (403, "API_KEY_SERVICE_BLOCKED", "api_key_restricted"),
         (404, "models/unknown", "model_not_found_or_unsupported"),
+        (
+            404,
+            "Model is not available to new users",
+            "model_not_available_to_new_users",
+        ),
+        (404, "Model has been retired", "model_deprecated_or_retired"),
         (429, "RESOURCE_EXHAUSTED", "quota_or_rate_limit"),
         (429, "Quota exceeded, limit: 0", "quota_limit_zero"),
         (400, "invalid tools[0].function_declarations", "tool_schema_rejected"),
@@ -209,3 +216,29 @@ def test_flash_model_discovery_filters_and_caches(monkeypatch):
 
     asyncio.run(check())
     assert fetched == [gemini_planner.MODELS_URL]
+
+
+def test_same_model_stable_route(monkeypatch):
+    urls = []
+
+    async def post(self, url, **kwargs):
+        urls.append(url)
+        code = 404 if "v1beta" in url else 200
+        return httpx.Response(code, request=httpx.Request("POST", url), json={})
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    monkeypatch.setattr(
+        gemini_planner, "_catalog", (float("inf"), ["gemini-2.5-flash"])
+    )
+
+    async def check():
+        async with httpx.AsyncClient() as client:
+            for _ in range(2):
+                result = await gemini_planner.generate(
+                    client, "dummy", "gemini-2.5-flash", {}
+                )
+                assert result.is_success
+
+    asyncio.run(check())
+    assert len(urls) == 3 and "v1beta" in urls[0] and urls[1] == urls[2]
+    assert all(url.endswith("/gemini-2.5-flash:generateContent") for url in urls)

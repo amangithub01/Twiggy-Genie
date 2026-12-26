@@ -57,6 +57,7 @@ def test_public_health_reports_config_without_spending_quota(client, monkeypatch
             "model": "gemini-2.5-flash",
             "status": "untested",
             "available_flash_models": None,
+            "stable_api_check": None,
         }
         assert "example-test-credential" not in response.text
 

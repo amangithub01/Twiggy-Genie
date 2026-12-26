@@ -15,6 +15,7 @@ DEFAULT_MODEL = "gemini-2.5-flash"
 _last_check = {}
 MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 _catalog = None
+_stable_check = None
 
 
 async def available_flash_models(client, key):
@@ -68,6 +69,9 @@ def health():
         info.update(_last_check)
     info["available_flash_models"] = (
         _catalog[1] if _catalog and time.monotonic() < _catalog[0] else None
+    )
+    info["stable_api_check"] = (
+        _stable_check if _stable_check and _stable_check["model"] == model else None
     )
     return info
 
@@ -132,6 +136,29 @@ def api_reason(response):
         if "perminute" in body or "per_minute" in body:
             return "minute_rate_limit"
         return "quota_or_rate_limit"
+    if code == 404:
+        if re.search(
+            r"new (?:users?|customers?|projects?|developers?|accounts?)", body
+        ):
+            return "model_not_available_to_new_users"
+        if any(
+            word in body
+            for word in (
+                "retired",
+                "shut down",
+                "discontinued",
+                "deprecated",
+                "no longer available",
+                "decommissioned",
+            )
+        ):
+            return "model_deprecated_or_retired"
+        if "access" in body and (
+            "permission" in body or "does not have access" in body
+        ):
+            return "model_access_denied"
+        if "not found for api version" in body:
+            return "model_unavailable_for_api_version"
     if code == 404 or ("model" in body and "not supported" in body):
         return "model_not_found_or_unsupported"
     if code == 403:
@@ -184,6 +211,61 @@ def usage_cost(usage, metrics):
         log.warning("Gemini pricing is invalid. Cost unavailable for this request.")
 
 
+async def generate(client, key, model, payload):
+    """Try the identical model on v1 only for ambiguous beta endpoint 404s."""
+    global _stable_check
+
+    async def post(version):
+        return await client.post(
+            f"https://generativelanguage.googleapis.com/{version}/models/{model}:generateContent",
+            headers={"x-goog-api-key": key},
+            json=payload,
+        )
+
+    cached = _catalog and time.monotonic() < _catalog[0]
+    if (
+        cached
+        and _stable_check
+        and _stable_check["model"] == model
+        and _stable_check["http_status"] == 200
+    ):
+        return await post("v1")
+    result = await post("v1beta")
+    if result.status_code != 404:
+        return result
+    reason = api_reason(result)
+    models = await available_flash_models(client, key)
+    log.warning(
+        "Gemini API version=v1beta model=%s http_status=404 reason=%s detail=%s listed=%s",
+        model,
+        reason,
+        provider_detail(result),
+        model in models,
+    )
+    if (
+        model not in models
+        or (cached and _stable_check and _stable_check["model"] == model)
+        or reason
+        not in {"model_not_found_or_unsupported", "model_unavailable_for_api_version"}
+    ):
+        return result
+    stable = await post("v1")
+    _stable_check = {
+        "model": model,
+        "http_status": stable.status_code,
+        "reason": None if stable.is_success else api_reason(stable),
+    }
+    if stable.is_success:
+        return stable
+    log.warning(
+        "Gemini API version=v1 model=%s http_status=%s reason=%s",
+        model,
+        stable.status_code,
+        _stable_check["reason"],
+    )
+    return result
+
+
 async def propose(text, prompt, plan_type, metrics):
     key, model = config()
     if not key:
@@ -231,18 +313,7 @@ async def propose(text, prompt, plan_type, metrics):
     }
     try:
         async with httpx.AsyncClient(timeout=20) as client:
-            response = await client.post(
-                f"{MODELS_URL}/{model}:generateContent",
-                headers={"x-goog-api-key": key},
-                json=payload,
-            )
-            if response.status_code == 404:
-                models = await available_flash_models(client, key)
-                log.warning(
-                    "Gemini model not found model=%s available_flash_models=%s",
-                    model,
-                    models,
-                )
+            response = await generate(client, key, model, payload)
             response.raise_for_status()
     except httpx.HTTPStatusError as exc:
         return failed(

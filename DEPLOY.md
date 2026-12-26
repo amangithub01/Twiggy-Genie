@@ -40,7 +40,10 @@ Set `GEMINI_API_KEY` as a server secret on the backend and `GEMINI_MODEL` to `ge
 | --- | --- |
 | `missing_api_key`, `invalid_api_key`, `api_key_expired`, `api_key_reported_leaked` | Set a fresh active Gemini Developer API key in Render. Revoke exposed credentials. |
 | `api_disabled`, `api_key_restricted`, `permission_denied`, `unsupported_region` | Check the Google project, Generative Language API access, server key restrictions and supported service region. |
-| `invalid_model_name`, `model_not_found_or_unsupported` | Check the identifier and generateContent support for this key. On a 404 the server looks up Google’s model catalogue and caches compatible Flash names in `gemini.available_flash_models` for 15 minutes. A listed model still needs usable quota. |
+| `invalid_model_name`, `model_not_found_or_unsupported` | Check the identifier and generateContent support for this key. On a 404 the server looks up Google’s model catalogue and caches compatible Flash names in `gemini.available_flash_models` for 15 minutes. A listed model still needs access and usable quota. |
 | `quota_limit_zero`, `daily_quota_exceeded`, `minute_rate_limit`, `quota_or_rate_limit` | Check model quota, project billing and rate limits in AI Studio. |
 | `timeout`, `transport_error`, `provider_unavailable` | Check network connectivity or provider availability. |
 | `tool_schema_rejected`, `invalid_plan`, `missing_or_invalid_tool_call` | Inspect the log detail and verify function-calling support and argument types. |
+
+
+If a listed model returns an ambiguous 404 on v1beta, the app checks the same function call with the same model on v1 once per catalogue refresh. See `gemini.stable_api_check` for that result. An explicit retirement or new-user restriction skips the second attempt. Availability in the models list alone does not prove the account can generate responses.
