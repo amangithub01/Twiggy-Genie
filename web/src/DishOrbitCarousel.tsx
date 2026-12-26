@@ -6,23 +6,28 @@ import {
   SlidersHorizontal,
   ChevronLeft,
   ChevronRight,
+  Clock3,
+  Star,
+  Flame,
+  ShieldCheck,
+  Timer,
+  ThumbsUp,
+  ThumbsDown,
+  Leaf,
+  UtensilsCrossed,
 } from "lucide-react";
 import "./orbit.css";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { gsap } from "gsap";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
-
-gsap.registerPlugin(ScrollTrigger);
-
 /*
  * Dish Orbit Carousel: a smart-kitchen-display menu. The plated dish sits on
  * the left; changing dish swings it out over the top on a wide orbit while the
  * next plate swings in from the other side. The two-weight title wipes out and
  * back in (thin line from the right, heavy line from the left), the restaurant card
  * and its coloured rating badge cross-fade, and a pastel arc behind the scene
- * turns and takes the dish's colour. The desktop scroll advances the plates through a bounded sticky section.
- * Arrows, thumbnails, the side pager, arrow keys and swipes jump too.
+ * turns and takes the dish's colour.
+ * Arrows, thumbnails, the side pager, arrow keys and swipes control the selected dish.
  */
 
 export type Dish = {
@@ -33,19 +38,22 @@ export type Dish = {
   /** Plate photo, ideally a top-down cut-out (transparent PNG/WebP), square. */
   image: string;
   alt?: string;
-  /** Small line above the title. Defaults to "#n Most loved dish". */
-  eyebrow?: string;
+  veg_type: string;
+  dietLabel: string;
+  allergenLabel: string;
+  jain_friendly: boolean;
+  spice_level: number;
+  portion: string;
+  prep_minutes: number;
+  eta: number;
   /** Two-line label under the thumbnail. Defaults to title + subtitle. */
   label?: string;
   rating: number;
   restaurant: string;
-  /** Kitchen or restaurant, under the chef's name. */
-  kitchen?: string;
   description: string;
   id: string;
   price: number;
   position: string;
-  details?: string[];
   /** Badge and band colour: hex or rgb(), so the band can morph between dishes. */
   accent: string;
 };
@@ -56,8 +64,6 @@ export type DishOrbitCarouselProps = {
   height?: string;
   /** Optional photo behind the display, e.g. a kitchen wall. Washed by the theme background. */
   backdrop?: string;
-  /** Scroll on forever: past the last dish comes the first again, and up from the first, the last. */
-  loop?: boolean;
   /** Embedded display face (Outfit, OFL). Pass null to use the host's font. */
   fontSrc?: string | null;
   onMenu?: (dish: Dish, index: number) => void;
@@ -81,21 +87,6 @@ export function stepDirection(from: number, to: number, n: number): 1 | -1 {
   if (n <= 0) return 1;
   const fwd = (((to - from) % n) + n) % n;
   return fwd <= n - fwd ? 1 : -1;
-}
-
-/** Scroll stretches in the section: one per dish change, plus one back round to the first when looping. */
-export function scrollSteps(n: number, loop: boolean): number {
-  return Math.max(0, loop ? n : n - 1);
-}
-
-/** The scroll stretch for dish `i` nearest the current one (when looping, dish 0 is also the last stretch). */
-export function segmentFor(
-  i: number,
-  current: number,
-  n: number,
-  loop: boolean,
-): number {
-  return loop && i === 0 && current > n / 2 ? n : i;
 }
 
 /** First thumbnail shown in the strip window, keeping the current one in view. */
@@ -165,7 +156,6 @@ export const ARC_SWEEP = [38, 146];
 const ORBIT_X = 299;
 const ORBIT_Y = -450;
 const ORBIT_R = 650;
-const SCROLL_PER_DISH = 0.28; // stage heights of scroll per dish
 const SWING = 50; // degrees the plate travels round the orbit's pivot
 const ITEM = 118; // thumbnail pitch in canvas px
 const VISIBLE = 4;
@@ -174,7 +164,7 @@ const FONT = "dsh-face";
 
 const CSS =
   ".dsh-trk{position:relative;width:100%}" +
-  ".dsh-root{position:sticky;top:0;overflow:hidden;width:100%;background:var(--color-background);color:var(--color-foreground);" +
+  ".dsh-root{position:relative;overflow:hidden;width:100%;background:var(--color-background);color:var(--color-foreground);" +
   "font-family:" +
   FONT +
   ",ui-sans-serif,system-ui,sans-serif;container-type:inline-size;-webkit-tap-highlight-color:transparent}" +
@@ -188,28 +178,26 @@ const CSS =
   ".dsh-arc{position:absolute;left:0;top:0;width:960px;height:520px;overflow:visible;pointer-events:none}" +
   ".dsh-btn{appearance:none;border:0;background:none;color:inherit;font:inherit;padding:0;margin:0;cursor:pointer}" +
   ".dsh-btn:focus-visible{outline:2px solid var(--color-primary);outline-offset:3px;border-radius:10px}" +
-  ".dsh-ico{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}" +
-  ".dsh-top{position:absolute;left:800px;top:52px;display:flex;gap:14px}" +
+  ".dsh-top{position:absolute;right:34px;top:30px;display:flex;gap:14px}" +
   ".dsh-top .dsh-btn{width:36px;height:36px;display:grid;place-items:center;border-radius:10px}" +
-  ".dsh-pager{position:absolute;left:76px;top:172px;display:flex;flex-direction:column;align-items:center;gap:7px}" +
-  ".dsh-dot{width:14px;height:10px;display:grid;place-items:center}" +
+  ".dsh-pager{position:absolute;left:37px;top:172px;display:flex;flex-direction:column;align-items:center;gap:7px}" +
+  ".dsh-dot{width:14px;height:20px;display:grid;place-items:center}" +
   ".dsh-dot i{display:block;width:3px;height:3px;border-radius:3px;background:var(--color-foreground);opacity:.45;transition:height .45s cubic-bezier(.3,.7,.2,1),opacity .3s}" +
   ".dsh-dot[aria-current] i{height:22px;opacity:.9}" +
   ".dsh-dot[aria-current]{height:26px}" +
   ".dsh-dot{transition:height .45s cubic-bezier(.3,.7,.2,1)}" +
-  ".dsh-plates{position:absolute;left:130px;top:82px;width:245px;height:245px;touch-action:pan-y}" +
+  ".dsh-plates{position:absolute;left:98px;top:68px;width:264px;height:264px;touch-action:pan-y}" +
   ".dsh-orbit{position:absolute;inset:0;transform-origin:69% -217%;visibility:hidden;will-change:transform}" +
   ".dsh-orbit>img{display:block;width:245px;height:245px;max-width:none;object-fit:contain;user-select:none;-webkit-user-drag:none;" +
   "filter:drop-shadow(0 16px 22px rgba(0,0,0,.2)) drop-shadow(0 3px 5px rgba(0,0,0,.12))}" +
-  ".dsh-head{position:absolute;left:388px;top:96px;width:330px;height:150px}" +
+  ".dsh-head{position:absolute;left:388px;top:83px;width:330px;height:150px}" +
   ".dsh-hd{position:absolute;inset:0;visibility:hidden}" +
   ".dsh-eye{font-size:12.5px;font-weight:600;letter-spacing:.01em;margin:0 0 4px 2px}" +
   ".dsh-t1,.dsh-t2{display:block;white-space:nowrap;line-height:1;text-transform:uppercase;margin:0}" +
-  ".dsh-t1{font-weight:200;letter-spacing:-.015em;margin-top:6px}" +
+  ".dsh-t1{font-weight:300;letter-spacing:-.015em;margin-top:6px}" +
   ".dsh-t2{font-weight:800;letter-spacing:-.025em;margin-top:6px;color:color-mix(in oklab,var(--color-foreground) 86%,transparent)}" +
   ".dsh-acts{position:absolute;left:396px;top:280px;display:flex;gap:44px;font-size:12.5px;font-weight:500}" +
   ".dsh-acts .dsh-btn{display:flex;align-items:center;gap:9px;padding:4px 0}" +
-  ".dsh-acts .dsh-ico{width:13px;height:13px}" +
   ".dsh-acts .dsh-fill{fill:currentColor;stroke:none}" +
   ".dsh-card{position:absolute;left:722px;top:137px;width:223px;padding:18px 20px 20px;border-radius:20px;" +
   "background:color-mix(in oklab,var(--color-background) 72%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);" +
@@ -219,24 +207,9 @@ const CSS =
   ".dsh-tab[aria-selected=true]{color:var(--color-foreground);font-weight:600}" +
   ".dsh-bodies{display:grid}" +
   ".dsh-body{grid-area:1/1;visibility:hidden}" +
-  ".dsh-rate{position:relative;height:62px;margin:0 0 14px 6px}" +
-  ".dsh-badge{position:absolute;left:0;top:0;width:46px;height:62px;border-radius:10px}" +
-  ".dsh-badge svg{position:absolute;left:17px;bottom:9px;width:12px;height:12px;fill:var(--color-foreground);opacity:.8}" +
-  ".dsh-num{position:absolute;left:10px;top:4px;font-size:36px;font-weight:700;letter-spacing:-.04em;line-height:1}" +
   ".dsh-restaurant{font-size:19px;font-weight:600;letter-spacing:-.01em;margin:0}" +
-  ".dsh-kit{font-size:10.5px;color:var(--color-muted-foreground);margin:3px 0 12px}" +
-  ".dsh-desc{font-size:12.5px;line-height:1.38;margin:0;min-height:52px}" +
-  ".dsh-ing{display:flex;flex-wrap:wrap;gap:5px;margin:0;padding:0;list-style:none;min-height:52px}" +
-  ".dsh-ing li{font-size:11px;padding:4px 9px;border-radius:99px;background:color-mix(in oklab,var(--color-foreground) 7%,transparent)}" +
-  ".dsh-react{display:flex;gap:12px;margin-top:20px}" +
-  ".dsh-like{display:flex;align-items:center;gap:8px;height:34px;padding:0 14px 0 10px;border-radius:99px;font-size:10.5px;" +
-  "background:color-mix(in oklab,var(--color-foreground) 6%,transparent);transition:background .25s}" +
-  ".dsh-meh{width:34px;height:34px;display:grid;place-items:center;border-radius:99px;background:color-mix(in oklab,var(--color-foreground) 6%,transparent)}" +
-  ".dsh-react .dsh-ico{width:16px;height:16px}" +
-  ".dsh-react [aria-pressed=true] .dsh-ico{fill:currentColor}" +
-  ".dsh-strip{position:absolute;left:130px;top:362px;width:550px;height:122px;display:flex;align-items:center}" +
+  ".dsh-strip{position:absolute;left:117px;top:356px;width:550px;height:122px;display:flex;align-items:center}" +
   ".dsh-arrow{width:36px;height:36px;display:grid;place-items:center;flex:none}" +
-  ".dsh-arrow svg{width:12px;height:16px;fill:currentColor}" +
   ".dsh-win{position:relative;width:" +
   ITEM * VISIBLE +
   "px;height:122px;overflow:hidden;flex:none;margin:0 2px;" +
@@ -262,7 +235,6 @@ const CSS =
   ".dsh-hd{text-align:center;transform:scale(.78);transform-origin:50% 0}" +
   ".dsh-acts{position:relative;left:auto;top:auto;margin-top:4px}" +
   ".dsh-card{position:relative;left:auto;top:auto;width:100%;max-width:420px;margin-top:12px}" +
-  // phone: the pinned stage has to fit one screen; the pager, swipes and scroll cover the strip
   ".dsh-strip{display:none}" +
   "}" +
   "@media (prefers-reduced-motion:reduce){.dsh-track,.dsh-dot,.dsh-dot i,.dsh-th .dsh-btn,.dsh-th img,.dsh-like{transition:none}}";
@@ -270,19 +242,6 @@ const CSS =
 const HIDE_1 = "inset(0% 0% 0% 100%)"; // thin line: wipes in from the right
 const HIDE_2 = "inset(0% 100% 0% 0%)"; // heavy line: wipes in from the left
 const SHOW = "inset(0% 0% 0% 0%)";
-
-const Icon = {
-  up: (
-    <svg className="dsh-ico" viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M7 10v10H3.5V10zM7 10l4-7c1.6 0 2.6 1.2 2.2 2.8L12.6 9H19a2 2 0 0 1 2 2.3l-1.3 7A2 2 0 0 1 17.7 20H7" />
-    </svg>
-  ),
-  down: (
-    <svg className="dsh-ico" viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M17 14V4h3.5v10zM17 14l-4 7c-1.6 0-2.6-1.2-2.2-2.8l.6-3.2H5a2 2 0 0 1-2-2.3l1.3-7A2 2 0 0 1 6.3 4H17" />
-    </svg>
-  ),
-};
 
 function Plate({ dish }: { dish: Dish }) {
   return (
@@ -301,7 +260,6 @@ export function DishOrbitCarousel({
   dishes,
   height = "100svh",
   backdrop,
-  loop = false,
   fontSrc = "/orbit-outfit.woff2",
   onMenu,
   onOrder,
@@ -317,11 +275,7 @@ export function DishOrbitCarousel({
   const [index, setIndex] = useState(0);
   const [tab, setTab] = useState("overview");
 
-  const trackRef = useRef(null as HTMLDivElement | null);
   const rootRef = useRef(null as HTMLDivElement | null);
-  const stRef = useRef(null as ScrollTrigger | null);
-  const segRef = useRef(0);
-  const indexRef = useRef(0);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const orbits = useRef([] as (HTMLDivElement | null)[]);
@@ -389,7 +343,9 @@ export function DishOrbitCarousel({
           const p = parts(i);
           gsap.set([p.orbit, p.head, p.body], { autoAlpha: 0 });
         }
-      gsap.set([b.orbit, b.head, b.body, b.eye], {
+      // Responsive CSS owns the heading's scale, including after viewport changes.
+      gsap.set(b.head, { autoAlpha: 1 });
+      gsap.set([b.orbit, b.body, b.eye], {
         autoAlpha: 1,
         rotation: 0,
         y: 0,
@@ -508,96 +464,21 @@ export function DishOrbitCarousel({
   );
 
   const select = (next: number, dir: 1 | -1) => {
-    if (next === indexRef.current) return;
     dirRef.current = dir;
-    indexRef.current = next;
     setIndex(next);
     onChangeRef.current?.(next);
   };
 
-  // The page scroll drives the dish: the stage pins, one stretch of scroll per dish, snapping between them.
-  const [pinned, pin] = useState(false);
-  useLayoutEffect(() => {
-    const mq = matchMedia(
-      "(min-width: 980px) and (min-height: 720px) and (prefers-reduced-motion: no-preference)",
-    );
-    const update = () => pin(mq.matches);
-    update();
-    mq.addEventListener("change", update);
-    return () => mq.removeEventListener("change", update);
-  }, []);
-  const steps = pinned ? scrollSteps(n, loop) : 0;
-  useEffect(() => {
-    const track = trackRef.current;
-    if (!track || steps < 1) return;
-    const trigger = ScrollTrigger.create({
-      trigger: track,
-      start: "top top",
-      end: () => "+=" + (track.offsetHeight - rootRef.current!.offsetHeight),
-
-      onUpdate: (self) => {
-        // Looping: the last stretch shows the first dish, so jump back to the top unseen.
-        if (loop && self.progress >= 1 && self.direction > 0) {
-          segRef.current = 0;
-          self.scroll(self.start + 1);
-          select(0, 1);
-          return;
-        }
-        const seg = Math.round(self.progress * steps);
-        if (seg === segRef.current) return;
-        const dir = seg > segRef.current ? 1 : -1;
-        segRef.current = seg;
-        select(wrapIndex(seg, n), dir);
-      },
-    });
-    // At the very top no scroll is left to fire onUpdate, so scrolling up there wraps round to the last dish.
-    // Deferred a frame so the browser's own wheel scroll has landed first.
-    let raf = 0;
-    const onWheel = (e: WheelEvent) => {
-      const y = trigger.scroll();
-      if (
-        !loop ||
-        e.deltaY >= 0 ||
-        y < trigger.start - 1 ||
-        y > trigger.start + 1
-      )
-        return;
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => {
-        segRef.current = n - 1;
-        trigger.scroll(
-          trigger.start + ((trigger.end - trigger.start) * (n - 1)) / steps,
-        );
-        select(n - 1, -1);
-      });
-    };
-    window.addEventListener("wheel", onWheel, { passive: true });
-    stRef.current = trigger;
-    return () => {
-      cancelAnimationFrame(raf);
-      window.removeEventListener("wheel", onWheel);
-      trigger.kill();
-      stRef.current = null;
-    };
-  }, [steps, loop, n]);
-
-  // Buttons, keys and swipes jump to a dish and move the scroll to its stretch, so the two stay in step.
   const go = (to: number, dir?: 1 | -1) => {
     if (n < 2) return;
     const next = wrapIndex(to, n);
     if (next === index) return;
-    const st = stRef.current;
-    const y = st ? st.scroll() : 0;
-    if (st && y >= st.start - 1 && y <= st.end + 1) {
-      const seg = segmentFor(next, segRef.current, n, loop);
-      segRef.current = seg;
-      st.scroll(st.start + ((st.end - st.start) * seg) / steps);
-    }
     select(next, dir ?? stepDirection(index, next, n));
   };
   const step = (d: 1 | -1) => go(index + d, d);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if ((e.target as HTMLElement).closest('[role="tablist"]')) return;
     if (e.key === "ArrowRight") {
       e.preventDefault();
       step(1);
@@ -633,13 +514,7 @@ export function DishOrbitCarousel({
   }
 
   return (
-    <div
-      ref={trackRef}
-      className={"dsh-trk" + (className ? " " + className : "")}
-      style={{
-        height: "calc(" + height + " * " + (1 + steps * SCROLL_PER_DISH) + ")",
-      }}
-    >
+    <div className={"dsh-trk" + (className ? " " + className : "")}>
       <div
         ref={rootRef}
         className="dsh-root"
@@ -676,10 +551,15 @@ export function DishOrbitCarousel({
             <path ref={arcRef} style={{ opacity: 0.34 }} />
           </svg>
 
+          <div className="dish-counter" aria-hidden="true">
+            <span>{String(index + 1).padStart(2, "0")}</span>
+            <i /> {String(n).padStart(2, "0")}
+          </div>
           <div className="dsh-top">
             <button
               type="button"
               className="dsh-btn"
+              title="Read dish aloud"
               aria-label="Read dish aloud"
               onClick={() =>
                 read(
@@ -698,6 +578,7 @@ export function DishOrbitCarousel({
             <button
               type="button"
               className="dsh-btn"
+              title="Food preferences"
               aria-label="Food preferences"
               onClick={preferences}
             >
@@ -723,14 +604,12 @@ export function DishOrbitCarousel({
             </div>
           )}
 
-          <div className="dsh-pager" role="tablist" aria-label="Choose a dish">
+          <div className="dsh-pager" role="group" aria-label="Choose a dish">
             {dishes.map((d, i) => (
               <button
                 key={i}
                 type="button"
-                role="tab"
                 className="dsh-btn dsh-dot"
-                aria-selected={i === index}
                 aria-current={i === index ? "true" : undefined}
                 aria-label={d.title + " " + d.subtitle}
                 onClick={() => go(i)}
@@ -771,13 +650,24 @@ export function DishOrbitCarousel({
                 aria-hidden={i !== index}
               >
                 <p className="dsh-eye">
-                  {d.eyebrow ?? "#" + (i + 1) + " Most loved dish"}
+                  <span className={"diet-tag " + d.veg_type}>
+                    {d.veg_type === "veg" ? (
+                      <Leaf size={14} />
+                    ) : (
+                      <UtensilsCrossed size={14} />
+                    )}{" "}
+                    {d.dietLabel}
+                  </span>
+                  <span>
+                    <Clock3 size={14} />
+                    {d.eta} min
+                  </span>
                 </p>
                 <h2 style={{ margin: 0, font: "inherit" }}>
                   <span
                     className="dsh-t1"
                     style={{
-                      fontSize: fitSize(d.title.length, 56, 330, 0.56) + "px",
+                      fontSize: fitSize(d.title.length, 56, 295, 0.66) + "px",
                     }}
                   >
                     {d.title}
@@ -785,8 +675,7 @@ export function DishOrbitCarousel({
                   <span
                     className="dsh-t2"
                     style={{
-                      fontSize:
-                        fitSize(d.subtitle.length, 62, 320, 0.64) + "px",
+                      fontSize: fitSize(d.subtitle.length, 62, 301, 0.7) + "px",
                     }}
                   >
                     {d.subtitle}
@@ -817,13 +706,37 @@ export function DishOrbitCarousel({
           </div>
 
           <div className="dsh-card">
-            <div className="dsh-tabs" role="tablist" aria-label="Dish details">
+            <div
+              className="dsh-tabs"
+              role="tablist"
+              aria-label="Dish details"
+              onKeyDown={(e) => {
+                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key))
+                  return;
+                e.preventDefault();
+                const next =
+                  e.key === "Home"
+                    ? "overview"
+                    : e.key === "End"
+                      ? "details"
+                      : tab === "details"
+                        ? "overview"
+                        : "details";
+                setTab(next);
+                e.currentTarget
+                  .querySelector<HTMLButtonElement>("#dish-" + next)
+                  ?.focus();
+              }}
+            >
               {["overview", "details"].map((t) => (
                 <button
                   key={t}
                   type="button"
                   role="tab"
                   className="dsh-btn dsh-tab"
+                  id={"dish-" + t}
+                  aria-controls="dish-panel"
+                  tabIndex={tab === t ? 0 : -1}
                   aria-selected={tab === t}
                   onClick={() => setTab(t)}
                 >
@@ -831,7 +744,12 @@ export function DishOrbitCarousel({
                 </button>
               ))}
             </div>
-            <div className="dsh-bodies">
+            <div
+              className="dsh-bodies"
+              role="tabpanel"
+              id="dish-panel"
+              aria-labelledby={"dish-" + tab}
+            >
               {dishes.map((d, i) => (
                 <div
                   key={i}
@@ -841,30 +759,54 @@ export function DishOrbitCarousel({
                   className="dsh-body"
                   aria-hidden={i !== index}
                 >
-                  <div className="dsh-rate">
-                    <div className="dsh-badge" style={{ background: d.accent }}>
-                      <svg viewBox="0 0 24 24" aria-hidden="true">
-                        <path d="m12 2.5 2.9 6 6.6.8-4.9 4.6 1.3 6.6L12 17.2l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z" />
-                      </svg>
-                    </div>
+                  <div className="dish-source">
+                    <p className="dsh-restaurant">{d.restaurant}</p>
                     <span
-                      className="dsh-num"
-                      aria-label={"Rated " + d.rating.toFixed(1) + " out of 5"}
+                      className="dish-score"
+                      aria-label={"Dish rating " + d.rating + " out of 5"}
                     >
+                      <Star size={13} fill="currentColor" />{" "}
                       {d.rating.toFixed(1)}
                     </span>
                   </div>
-                  <p className="dsh-restaurant">{d.restaurant}</p>
-                  <p className="dsh-kit">{d.kitchen ?? " "}</p>
-                  {tab === "overview" || !d.details?.length ? (
-                    <p className="dsh-desc">{d.description}</p>
+                  {tab === "overview" ? (
+                    <div className="dish-facts">
+                      <span>
+                        <Timer size={15} />
+                        {d.prep_minutes} min prep · {d.portion}
+                      </span>
+                      <span>
+                        <Flame size={15} />
+                        Spice
+                        <span className="spice-scale" aria-hidden="true">
+                          {[1, 2, 3, 4, 5].map((step) => (
+                            <i key={step} data-on={step <= d.spice_level} />
+                          ))}
+                        </span>
+                        {d.spice_level}/5
+                      </span>
+                    </div>
                   ) : (
-                    <ul className="dsh-ing">
-                      {d.details.map((x) => (
-                        <li key={x}>{x}</li>
-                      ))}
-                    </ul>
+                    <div className="dish-facts">
+                      <span>
+                        {d.veg_type === "veg" ? (
+                          <Leaf size={15} />
+                        ) : (
+                          <UtensilsCrossed size={15} />
+                        )}
+                        {d.dietLabel}
+                      </span>
+                      <span>
+                        <ShieldCheck size={15} />
+                        {d.jain_friendly
+                          ? "Jain-friendly"
+                          : "No Jain-friendly label"}
+                      </span>
+                    </div>
                   )}
+                  <p className="dish-allergy">
+                    <b>Allergens</b> {d.allergenLabel}
+                  </p>
                   <div className="dsh-react">
                     <button
                       type="button"
@@ -875,7 +817,7 @@ export function DishOrbitCarousel({
                         reactTo(d.id, 1);
                       }}
                     >
-                      {Icon.up}
+                      <ThumbsUp size={15} />
                       {feedback[d.id] === 1 ? "Liked" : "Like"}
                     </button>
                     <button
@@ -889,7 +831,8 @@ export function DishOrbitCarousel({
                         if (feedback[d.id] !== -1) step(1);
                       }}
                     >
-                      {Icon.down} {feedback[d.id] === -1 ? "Skipped" : "Skip"}
+                      <ThumbsDown size={15} />{" "}
+                      {feedback[d.id] === -1 ? "Skipped" : "Skip"}
                     </button>
                   </div>
                 </div>
@@ -904,9 +847,7 @@ export function DishOrbitCarousel({
               aria-label="Previous dish"
               onClick={() => step(-1)}
             >
-              <svg viewBox="0 0 12 16" aria-hidden="true">
-                <path d="M11 0v16L0 8z" />
-              </svg>
+              <ChevronLeft size={20} />
             </button>
             <div className="dsh-win">
               <div
@@ -935,9 +876,7 @@ export function DishOrbitCarousel({
               aria-label="Next dish"
               onClick={() => step(1)}
             >
-              <svg viewBox="0 0 12 16" aria-hidden="true">
-                <path d="M1 0v16l11-8z" />
-              </svg>
+              <ChevronRight size={20} />
             </button>
           </div>
         </div>

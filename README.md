@@ -29,7 +29,7 @@ python -m uvicorn main:app --host 127.0.0.1 --port 8000
 
 ### Try the demo
 
-Start at `/` to explore up to six featured dishes from open restaurants in your city. The carousel respects the profile diet, listed allergens and per-item budget. Select a thumbnail, use arrow keys within the carousel, or swipe across the plate. On larger screens scrolling advances the dishes before continuing to the menu. Reduced-motion mode disables scroll-driven changes and plate transitions.
+Start at `/` to explore up to six featured dishes from open restaurants in your city. The carousel respects the profile diet, listed allergens and per-item budget. Select a thumbnail, use arrow keys within the carousel, or swipe across the plate. Scrolling goes directly to the menu. Reduced-motion mode skips plate and navigation animations. The expandable navigation moves to the bottom of narrow screens. Use Escape to close a dialog and return to the control that opened it. If the cart changes or a five-minute preview expires, review the cart again before confirming.
 
 **View menu** opens the featured restaurant. **Add** updates the cart and leaves checkout for explicit review. The speaker reads the current dish, price and listed allergen information. **Like** moves an item up in Top picks and **Skip** moves it down. This feedback lasts until you leave the page or change your profile.
 
@@ -107,6 +107,14 @@ python smoke_mcp.py http://127.0.0.1:8000
 python evaluate.py --url http://127.0.0.1:8000 --output results.json
 ```
 
+For an optional browser check, run these commands with the local server running and at least two featured dishes available in the guest city. It resizes the page across nine widths and checks keyboard focus, dish selection, preview expiry and declining an order. The check uses a fresh guest and never confirms a purchase.
+
+```sh
+python -m pip install playwright
+python -m playwright install chromium
+python tests/ui_smoke.py http://127.0.0.1:8000
+```
+
 The evaluator creates isolated guest users, streams the supplied text through Genie, inspects the cart and orders, and sends affirmative turns for required checkouts. It compares structured outcomes against the expected constraints. It exits with code 1 after writing results when any task fails. Evaluation creates simulated orders and can incur provider charges when Gemini is enabled.
 
 ### Recorded results
@@ -151,6 +159,6 @@ Codex assisted with interpreting the brief, implementing the React UI, backend, 
 
 The six challenge files come from the [official v1 archive](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip). JSON seeds the database and CSV is retained for comparison. The score runner alone reads intents.json. The challenge data includes city and location fields but no restaurant photos. The landing image and 46 dish illustrations are AI-generated examples. The mapping in `web/src/dishes.json` assigns each base dish to one tile across three local WebP grids. Portions share an illustration. Restaurant cards select a dish from each menu.
 
-The featured carousel adapts the supplied Dish Orbit Carousel component with GSAP and [Outfit](web/public/orbit-outfit-OFL.txt). The design draws on [21st’s split landing layout](https://21st.dev/community/sites?site=postmarkapp.com&section=01-section), [menu](https://21st.dev/@olewandowski1/components/menu-1) and [food carousel](https://21st.dev/@kedhareswer/components/dish-orbit-carousel) references. Codex assisted with the redesign, voice troubleshooting, Stripe sandbox and deployment configuration.
+The navigation adapts the supplied [expandable tabs](https://21st.dev/@rjcuff2000/components/expandable-tabs) pattern with Framer Motion, Lucide and usehooks-ts. The featured carousel adapts the supplied Dish Orbit Carousel component with GSAP and [Outfit](web/public/orbit-outfit-OFL.txt). The design draws on [21st’s split landing layout](https://21st.dev/community/sites?site=postmarkapp.com&section=01-section), [menu](https://21st.dev/@olewandowski1/components/menu-1) and [food carousel](https://21st.dev/@kedhareswer/components/dish-orbit-carousel) references. Codex assisted with the redesign, voice troubleshooting, Stripe sandbox and deployment configuration.
 
 Additional illustrative photos from Unsplash include [Biryani](https://images.unsplash.com/photo-1589302168068-964664d93dc0) · [Dosa](https://images.unsplash.com/photo-1668236543090-82eba5ee5976) · [Salad](https://images.unsplash.com/photo-1512621776951-a57141f2eefd) · [Curry](https://images.unsplash.com/photo-1603894584373-5ac82b2ae398) · [Noodles](https://images.unsplash.com/photo-1612929633738-8fe44f7ec841) · [Dessert](https://images.unsplash.com/photo-1606313564200-e75d5e30476c). Weather data comes from [Open-Meteo](https://open-meteo.com/).

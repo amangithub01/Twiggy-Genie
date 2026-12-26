@@ -2,8 +2,14 @@ import DishOrbitCarousel from "./DishOrbitCarousel";
 import React, { useState, useEffect, useRef } from "react";
 import {
   ArrowUpRight,
-  ArrowRight,
+  Compass,
+  Flame,
+  Dessert,
+  Store,
+  LoaderCircle,
+  RotateCcw,
   ArrowLeft,
+  ArrowRight,
   ArrowUp,
   Mic,
   Square,
@@ -19,7 +25,6 @@ import {
   MessagesSquare,
   Utensils,
   Settings2,
-  Check,
   Users,
 } from "lucide-react";
 import names from "./dishes.json";
@@ -27,6 +32,7 @@ import { api } from "./api";
 import "@fontsource-variable/fraunces";
 import "@fontsource-variable/fraunces/wght-italic.css";
 import "./discover.css";
+import { ExpandableTabs } from "./ExpandableTabs";
 
 const base = (name) => name.split(" (")[0];
 function featured(d, i) {
@@ -51,14 +57,13 @@ function featured(d, i) {
     accent: ["#ffad65", "#b9d69b", "#f6b7ad", "#e4c0ee", "#f9d271", "#83cec3"][
       i % 6
     ],
-    eyebrow:
-      "0" +
-      (i + 1) +
-      "   /   " +
-      d.eta +
-      " min   ·   " +
-      (parts.length ? portion : d.veg_type),
-    kitchen: "Dish rating · " + d.prep_minutes + " min prep",
+    portion,
+    dietLabel:
+      { veg: "Vegetarian", egg: "Contains egg", nonveg: "Non-veg" }[
+        d.veg_type
+      ] ?? d.veg_type,
+    allergenLabel: allergens,
+
     description:
       "Spice " +
       d.spice_level +
@@ -69,11 +74,6 @@ function featured(d, i) {
       " min delivery. Allergens — " +
       allergens +
       ".",
-    details: [
-      d.veg_type,
-      ...(d.jain_friendly ? ["Jain-friendly"] : []),
-      "Allergens — " + allergens,
-    ],
   };
 }
 export function Photo({ name }) {
@@ -133,6 +133,7 @@ export function Discover({
   type,
   sound,
   count,
+  modal,
 }) {
   const p = me.profile;
   const [venues, setVenues] = useState(null),
@@ -175,46 +176,67 @@ export function Discover({
     (a, b) => (feedback[b.id] || 0) - (feedback[a.id] || 0),
   );
   const prompts = [
-    "Spicy under ₹300",
-    "Ready in 30 minutes",
-    "Something sweet",
+    [Flame, "Spicy under ₹300", "Find something spicy under ₹300"],
+    [Clock3, "In 30 min", "Find food in 30 minutes"],
+    [Dessert, "Desserts", "Find a dessert"],
   ];
-  const jump = () =>
-    document.querySelector("#nearby")?.scrollIntoView({ behavior: "smooth" });
+  const top = () =>
+    window.scrollTo({
+      top: 0,
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : "smooth",
+    });
+  const tabs = [
+    { title: "Discover", icon: Compass, action: top },
+    { title: "Restaurants", icon: Store, action: () => open("Restaurants") },
+    { title: "Ask Genie", icon: Sparkles, action: start },
+    { type: "separator" },
+    { title: "My orders", icon: ReceiptText, action: () => open("My orders") },
+    { title: "Group order", icon: Users, action: () => open("Group order") },
+  ];
   return (
     <div className="discover">
       <div className="mast">
         <div className="wrap">
-          {brand}
-          <div className="links">
-            <button onClick={jump}>Restaurants</button>
-            <button onClick={start}>
-              <Sparkles size={16} />
-              Ask Genie
-            </button>
-            <button onClick={() => open("My orders")}>My orders</button>
-          </div>
+          <button className="brand-home" aria-label="Back to top" onClick={top}>
+            {brand}
+          </button>
+          <ExpandableTabs
+            tabs={tabs}
+            current={tabs.find((t) => t.title === modal)?.title ?? "Discover"}
+          />
           <div className="usernav">
-            <button className="city" onClick={() => open("Preferences")}>
+            <button
+              className="city"
+              aria-label={"Delivery preferences, " + p.city}
+              onClick={() => open("Preferences")}
+            >
               <MapPin size={17} />
               {p.city}
               <ChevronDown size={14} />
             </button>
-            <button className="basket" onClick={() => open("Your cart")}>
+            <button
+              className="basket"
+              aria-label={
+                "Your cart, " + count + (count === 1 ? " item" : " items")
+              }
+              onClick={() => open("Your cart")}
+            >
               <ShoppingBag size={17} />
-              Cart <b>{count}</b>
+              Cart <b aria-live="polite">{count}</b>
             </button>
             <button
               className="face"
               aria-label="Account"
               onClick={() => open(me.email ? "Account" : "Log in")}
             >
-              {p.name[0].toUpperCase()}
+              {p.name.trim()[0]?.toUpperCase() || "G"}
             </button>
           </div>
         </div>
       </div>
-      <div className="wrap">
+      <main className="wrap">
         <section className="genie-query">
           <div className="lead">
             <h1>
@@ -226,16 +248,20 @@ export function Discover({
                 text.trim() ? send(text) : start();
               }}
             >
+              <Sparkles size={19} className="ask-icon" aria-hidden="true" />
               <input
                 aria-label="Ask Genie"
                 value={text}
                 maxLength={600}
                 onChange={(e) => type(e.target.value)}
-                placeholder="Try “Spicy veg food under ₹300”"
+                placeholder={
+                  sound.listening ? "Listening…" : "Ask Genie for a meal…"
+                }
               />
               <button
                 type="button"
                 className="talk"
+                aria-pressed={sound.listening}
                 aria-label={sound.listening ? "Stop listening" : "Voice input"}
                 onClick={sound.microphone}
               >
@@ -251,20 +277,10 @@ export function Discover({
             </form>
             <SpeechHint sound={sound} />
             <div className="suggest">
-              {prompts.map((q, i) => (
-                <button
-                  key={q}
-                  onClick={() =>
-                    send(
-                      [
-                        "Find something spicy under ₹300",
-                        "Find food in 30 minutes",
-                        "Find a dessert",
-                      ][i],
-                    )
-                  }
-                >
-                  {q}
+              {prompts.map(([Icon, label, query]) => (
+                <button key={label} onClick={() => send(query)}>
+                  <Icon size={16} />
+                  {label}
                 </button>
               ))}
             </div>
@@ -288,128 +304,163 @@ export function Discover({
             onOrder={(d) => edit(d.id)}
           />
         )}
-        <div className="mobileLinks">
-          <button onClick={start}>
-            <Sparkles size={16} />
-            Genie
-          </button>
-          <button onClick={jump}>
-            <Utensils size={16} />
-            Nearby
-          </button>
-          <button onClick={() => open("My orders")}>
-            <ReceiptText size={16} />
-            Orders
-          </button>
-        </div>
-        <div className="sectiontitle">
-          <div>
-            <h2>Top picks for you</h2>
-            <button className="dietline" onClick={() => open("Preferences")}>
-              <Settings2 size={15} />
-              {
-                {
-                  veg: "Vegetarian",
-                  jain: "Jain",
-                  nonveg: "Non-vegetarian",
-                  eggetarian: "Eggetarian",
-                }[p.diet]
-              }{" "}
-              · Up to ₹{p.budget}
-              {p.allergens.length
-                ? " · Excludes " + p.allergens.join(", ")
-                : ""}
-            </button>
-          </div>
-          <div className="sliderbuttons">
-            {[-1, 1].map((dir) => (
-              <button
-                key={dir}
-                aria-label={dir < 0 ? "Previous dishes" : "More dishes"}
-                onClick={() =>
-                  rail.current?.scrollBy({
-                    left:
-                      dir * (rail.current.firstElementChild.offsetWidth + 20),
-                    behavior: "smooth",
-                  })
-                }
-              >
-                {dir < 0 ? <ArrowLeft size={19} /> : <ArrowRight size={19} />}
-              </button>
-            ))}
-          </div>
-        </div>
-        {failed ? (
-          <button onClick={() => reload(retry + 1)}>
-            Can’t load menus. Retry
-          </button>
-        ) : !venues ? (
-          <p>Checking nearby menus…</p>
-        ) : !picks.length ? (
-          <button onClick={() => open("Preferences")}>
-            No picks in budget. Edit preferences
-          </button>
-        ) : (
-          <div className="rail" ref={rail}>
-            {ranked.map((d) => {
-              const qty =
-                me.cart.items.find((i) => i.id === d.id)?.quantity || 0;
-              return (
-                <div className="pick" key={d.id}>
-                  <div className="shot">
-                    <Photo name={d.name} />
-                    <span className="eta">
-                      <Clock3 size={13} />
-                      {d.eta} min
-                    </span>
-                    <button
-                      className="plus"
-                      aria-label={"Add " + d.name}
-                      onClick={() => edit(d.id)}
-                    >
-                      {qty > 0 && qty}
-                      <Plus size={20} />
-                    </button>
-                  </div>
-                  <div className="price">
-                    <strong>{d.name}</strong>
-                    <b>₹{d.price}</b>
-                  </div>
-                  <div className="where">
-                    {d.restaurant}
-                    <span>
-                      <Star size={13} fill="currentColor" /> {d.rating}
-                    </span>
-                  </div>
-                  <small>
-                    {d.veg_type} · Spice {d.spice_level}/5 ·{" "}
-                    {d.allergens.join(", ") || "No listed allergens"}
-                  </small>
-                </div>
-              );
-            })}
+        {!highlights.length && (
+          <div
+            className={"menu-state" + (!venues && !failed ? " is-loading" : "")}
+            role="status"
+          >
+            {failed ? (
+              <>
+                <Store />
+                <h2>Menus couldn’t load</h2>
+                <button onClick={() => reload((n) => n + 1)}>
+                  <RotateCcw size={16} />
+                  Try again
+                </button>
+              </>
+            ) : !venues ? (
+              <>
+                <span className="spin">
+                  <LoaderCircle />
+                </span>
+                Finding meals in {p.city}…
+              </>
+            ) : (
+              <>
+                <Utensils />
+                <h2>No featured meals under ₹{p.budget}</h2>
+                <button onClick={() => open("Preferences")}>
+                  <Settings2 size={17} />
+                  Review preferences
+                </button>
+              </>
+            )}
           </div>
         )}
-        <div className="sectiontitle" id="nearby">
-          <h2>Restaurants in {p.city}</h2>
-          <button className="all" onClick={() => open("Restaurants")}>
-            View all <ArrowUpRight size={16} />
-          </button>
-        </div>
-        <div className="localgrid">
-          {restaurants.slice(0, 6).map((v, i) => (
-            <button key={v.id} onClick={() => open("Restaurants", v)}>
-              <Photo name={images[i].name} />
+        {picks.length > 0 && (
+          <>
+            <div className="sectiontitle">
               <div>
-                <strong>{v.name}</strong>
-                <small>
-                  {v.cuisine} · ★ {v.rating}
-                </small>
+                <h2>Top picks for you</h2>
+                <button
+                  className="dietline"
+                  onClick={() => open("Preferences")}
+                >
+                  <Settings2 size={15} />
+                  {
+                    {
+                      veg: "Vegetarian",
+                      jain: "Jain",
+                      nonveg: "Non-vegetarian",
+                      eggetarian: "Eggetarian",
+                    }[p.diet]
+                  }{" "}
+                  · Up to ₹{p.budget}
+                  {p.allergens.length
+                    ? " · Excludes " + p.allergens.join(", ")
+                    : ""}
+                </button>
               </div>
-              <ArrowUpRight size={18} />
-            </button>
-          ))}
-        </div>
+              {ranked.length > 1 && (
+                <div className="sliderbuttons">
+                  {[-1, 1].map((dir) => (
+                    <button
+                      key={dir}
+                      aria-label={dir < 0 ? "Previous dishes" : "More dishes"}
+                      onClick={() =>
+                        rail.current?.scrollBy({
+                          left:
+                            dir *
+                            (rail.current.firstElementChild.offsetWidth +
+                              parseFloat(
+                                getComputedStyle(rail.current).columnGap,
+                              )),
+                          behavior: window.matchMedia(
+                            "(prefers-reduced-motion: reduce)",
+                          ).matches
+                            ? "instant"
+                            : "smooth",
+                        })
+                      }
+                    >
+                      {dir < 0 ? (
+                        <ArrowLeft size={19} />
+                      ) : (
+                        <ArrowRight size={19} />
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="rail" ref={rail}>
+              {ranked.map((d) => {
+                const qty =
+                  me.cart.items.find((i) => i.id === d.id)?.quantity || 0;
+                return (
+                  <div className="pick" key={d.id}>
+                    <div className="shot">
+                      <Photo name={d.name} />
+                      <span className="eta">
+                        <Clock3 size={13} />
+                        {d.eta} min
+                      </span>
+                      <button
+                        className="plus"
+                        aria-label={"Add " + d.name}
+                        onClick={() => edit(d.id)}
+                      >
+                        {qty > 0 && qty}
+                        <Plus size={20} />
+                      </button>
+                    </div>
+                    <div className="price">
+                      <strong>{d.name}</strong>
+                      <b>₹{d.price}</b>
+                    </div>
+                    <div className="where">
+                      {d.restaurant}
+                      <span>
+                        <Star size={13} fill="currentColor" /> {d.rating}
+                      </span>
+                    </div>
+                    <small>
+                      {d.veg_type} · Spice {d.spice_level}/5 ·{" "}
+                      {d.allergens.join(", ") || "No listed allergens"}
+                    </small>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+        {venues && (
+          <>
+            <div className="sectiontitle" id="nearby">
+              <h2>Restaurants in {p.city}</h2>
+              <button className="all" onClick={() => open("Restaurants")}>
+                View all <ArrowUpRight size={16} />
+              </button>
+            </div>
+            <div className="localgrid">
+              {restaurants.slice(0, 6).map((v, i) => (
+                <button key={v.id} onClick={() => open("Restaurants", v)}>
+                  <Photo name={images[i].name} />
+                  <div>
+                    <strong>{v.name}</strong>
+                    <small>
+                      {v.cuisine} · ★ {v.rating}
+                    </small>
+                  </div>
+                  <ArrowUpRight size={18} />
+                </button>
+              ))}
+            </div>
+            {!restaurants.length && (
+              <p>No open restaurants match your preferences in this city.</p>
+            )}
+          </>
+        )}
         <div className="explain">
           {[
             [
@@ -445,7 +496,7 @@ export function Discover({
           </small>
           <button onClick={() => open("Preferences")}>Preferences</button>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

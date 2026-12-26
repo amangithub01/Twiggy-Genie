@@ -1,5 +1,5 @@
 import { storage } from "./storage";
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
   CreditCard,
@@ -32,6 +32,7 @@ import {
   Leaf,
   Flame,
   ChevronRight,
+  ChevronLeft,
   LoaderCircle,
   PackageCheck,
   ReceiptText,
@@ -171,6 +172,7 @@ function Settings({ profile, onSave }) {
           <button
             type="button"
             key={a}
+            aria-pressed={p.allergens.includes(a)}
             className={p.allergens.includes(a) ? "selected" : ""}
             onClick={() =>
               set({
@@ -240,11 +242,11 @@ function Explore({ add, group, run, selected }) {
     [q, type] = useState(""),
     [venue, pick] = useState(null),
     [busy, loading] = useState(false);
-  const search = (preselect = null) =>
+  const search = (preselect = null, query = q) =>
     run(async () => {
       loading(true);
       try {
-        set((await api("search_restaurants", { query: q })).restaurants);
+        set((await api("search_restaurants", { query })).restaurants);
         pick(preselect);
       } finally {
         loading(false);
@@ -263,20 +265,32 @@ function Explore({ add, group, run, selected }) {
         }}
       >
         <input
+          type="search"
+          aria-label="Search the menu"
           value={q}
           onChange={(e) => type(e.target.value)}
           placeholder="Search by dish, cuisine or restaurant"
         />
-        <button className="circle">
+        <button
+          className="circle"
+          aria-label="Search restaurants"
+          disabled={busy}
+        >
           <Search size={18} />
         </button>
       </form>
-      <p>Open nearby · filtered by your diet and allergies</p>
+      <p className="filter-hint">
+        <ShieldCheck size={16} />
+        Filtered by your diet and listed allergies
+      </p>
       {busy ? (
-        "Searching…"
+        <p role="status">Searching…</p>
       ) : venue ? (
         <>
-          <button onClick={() => pick(null)}>← All restaurants</button>
+          <button className="menu-back" onClick={() => pick(null)}>
+            <ChevronLeft size={17} />
+            Back to results
+          </button>
           <h3>{venue.name}</h3>
           {Array.from(
             venue.dishes
@@ -311,11 +325,99 @@ function Explore({ add, group, run, selected }) {
           </button>
         ))
       ) : (
-        "No matches. Try a different dish."
+        <div role="status" className="empty-results">
+          <Search />
+          <h3>No matching dishes</h3>
+          <p>Try another dish, cuisine or restaurant.</p>
+          {q && (
+            <button
+              className="browse"
+              onClick={() => {
+                type("");
+                search(null, "");
+              }}
+            >
+              Clear search
+            </button>
+          )}
+        </div>
       )}
     </>
   );
 }
+// The card represents the preview that Genie actually returned. Never silently
+// substitute the contents of a later cart into a confirmation.
+function OrderReview({ preview, cart, extra, busy, send }) {
+  const [expired, setExpired] = useState(
+    () => Date.now() >= preview.expires_at * 1000,
+  );
+  useEffect(() => {
+    const remaining = preview.expires_at * 1000 - Date.now();
+    const timeout = setTimeout(() => setExpired(true), Math.max(0, remaining));
+    return () => clearTimeout(timeout);
+  }, [preview.expires_at]);
+  const changed =
+    preview.total !== cart.total ||
+    preview.items.length !== cart.items.length ||
+    preview.items.some(
+      (item) =>
+        !cart.items.some(
+          (line) => line.id === item.id && line.quantity === item.quantity,
+        ),
+    );
+  if (changed || expired)
+    return (
+      <div className="review" role="status">
+        <strong>
+          {changed ? "Your cart changed." : "This order preview expired."}
+        </strong>
+        {cart.items.length > 0 && (
+          <button
+            className="primary full"
+            disabled={busy}
+            onClick={() => send("Review order")}
+          >
+            Review cart again
+          </button>
+        )}
+      </div>
+    );
+  return (
+    <div className="review" aria-label="Order summary" role="group">
+      <div className="row">
+        <strong>{extra ? "Final approval" : "Order summary"}</strong>
+        <span>
+          <Clock3 size={15} /> {preview.eta} min
+        </span>
+      </div>
+      {preview.items.map((i) => (
+        <div className="cart-item" key={i.id}>
+          <Photo name={i.name} />
+          <div>
+            <strong>
+              {i.quantity} × {i.name}
+            </strong>
+            <small>{i.restaurant}</small>
+          </div>
+          <b>₹{i.price * i.quantity}</b>
+        </div>
+      ))}
+      <div className="row">
+        <strong>Total</strong>
+        <strong>₹{preview.total}</strong>
+      </div>
+      <div className="actions">
+        <button className="primary" onClick={() => send("Yes")} disabled={busy}>
+          {extra ? "Approve total" : "Yes, confirm"}
+        </button>
+        <button onClick={() => send("No")} disabled={busy}>
+          No thanks
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function App({ resetSession }) {
   const [me, setMe] = useState(null),
     [modal, open] = useState(""),
@@ -332,6 +434,7 @@ function App({ resetSession }) {
   const [group, join] = useState(
     location.hash.startsWith("#group=") ? location.hash.slice(7) : "",
   );
+  const dialog = useRef(null);
   const end = useRef(),
     input = useRef(),
     timer = useRef(),
@@ -431,21 +534,62 @@ function App({ resetSession }) {
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
   }, [messages, busy, me?.orders[0]?.status]);
-  useEffect(() => {
-    const key = (e) => {
-      if (e.key === "Escape") open("");
+  // Keep the page and keyboard focus behind a dialog isolated until it closes.
+  const isOpen = Boolean(modal && me);
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    const previous = document.activeElement;
+    const background = document.querySelector(
+      "#root > .discover, #root > .app",
+    );
+    if (background) background.inert = true;
+    return () => {
+      if (background) background.inert = false;
+      if (previous?.isConnected) previous.focus({ preventScroll: true });
     };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, []);
+  }, [isOpen]);
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    dialog.current.scrollTop = 0;
+    dialog.current.focus({ preventScroll: true });
+  }, [modal, isOpen]);
+  function handleDialogKey(event) {
+    if (event.key === "Escape") {
+      open("");
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const items = [
+      ...dialog.current.querySelectorAll(
+        "button:enabled,input:enabled,select:enabled,summary,a[href]",
+      ),
+    ].filter((el) => el.getClientRects().length && el.tabIndex >= 0);
+    const first = items[0],
+      last = items.at(-1);
+    if (
+      event.target === dialog.current ||
+      event.target === (event.shiftKey ? first : last)
+    ) {
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
+    }
+  }
   if (!me)
     return (
       <main className="splash">
         <Brand />
         {offline ? (
-          <button onClick={start}>Reconnect</button>
+          <>
+            <p role="alert">Couldn’t reach Twiggy. Check your connection.</p>
+            <button className="primary" onClick={start}>
+              Try again
+            </button>
+          </>
         ) : (
-          <LoaderCircle className="spin" />
+          <div role="status" className="connecting">
+            <LoaderCircle size={18} className="spin" />
+            Connecting to Twiggy…
+          </div>
         )}
       </main>
     );
@@ -489,7 +633,7 @@ function App({ resetSession }) {
       patch({ text: e.message });
     } finally {
       loading(false);
-      input.current?.focus();
+      if (!dialog.current) input.current?.focus({ preventScroll: true });
     }
   }
   function edit(id, quantity = 1, mode = "add") {
@@ -536,7 +680,7 @@ function App({ resetSession }) {
   }
   const picks = (weather) =>
     run(async () => {
-      open("");
+      showChat();
       const v = await api("picks" + (weather ? "?weather=true" : ""));
       append({ text: v.label, items: v.items });
     });
@@ -550,7 +694,7 @@ function App({ resetSession }) {
     });
   const nav = (
     <>
-      <button onClick={showHome} aria-label="Discover">
+      <button onClick={showHome} aria-label="Twiggy Genie home">
         <Brand />
       </button>
       <button className="new" onClick={reset} disabled={busy}>
@@ -601,17 +745,19 @@ function App({ resetSession }) {
   );
   const cart = (
     <>
-      <div className="carttitle">
-        <ShoppingBag size={21} />
-        Your cart <span>{count}</span>
-        <button
-          className="icon"
-          onClick={() => open("Group order")}
-          aria-label="Invite friends"
-        >
-          <Users size={18} />
-        </button>
-      </div>
+      {modal !== "Your cart" && (
+        <div className="carttitle">
+          <ShoppingBag size={21} />
+          Your cart <span>{count}</span>
+          <button
+            className="icon"
+            onClick={() => open("Group order")}
+            aria-label="Invite friends"
+          >
+            <Users size={18} />
+          </button>
+        </div>
+      )}
       {!count ? (
         <div className="empty">
           <Bag />
@@ -635,8 +781,13 @@ function App({ resetSession }) {
         <div className="filled">
           {c.items.map((i) => (
             <div className="line" key={i.id}>
-              <strong>{i.name}</strong>
-              <small>{i.restaurant}</small>
+              <div className="cart-item">
+                <Photo name={i.name} />
+                <div>
+                  <strong>{i.name}</strong>
+                  <small>{i.restaurant}</small>
+                </div>
+              </div>
               <div className="row">
                 <div className="stepper">
                   <button
@@ -796,7 +947,7 @@ function App({ resetSession }) {
     <>
       {home ? (
         <Discover
-          {...{ me, send, edit, text, type, sound, count }}
+          {...{ me, send, edit, text, type, sound, count, modal }}
           brand={<Brand />}
           start={showChat}
           open={(name, v) => {
@@ -815,6 +966,13 @@ function App({ resetSession }) {
                 onClick={() => open("Menu")}
               >
                 <Menu />
+              </button>
+              <button
+                className="icon back-to-discover"
+                onClick={showHome}
+                aria-label="Back to Discover"
+              >
+                <House size={20} />
               </button>
               <button className="location" onClick={() => open("Preferences")}>
                 <MapPin size={18} />
@@ -849,6 +1007,9 @@ function App({ resetSession }) {
                 </button>
                 <button
                   className="icon smallcart"
+                  aria-label={
+                    "Your cart, " + count + (count === 1 ? " item" : " items")
+                  }
                   onClick={() => open("Your cart")}
                 >
                   <ShoppingBag size={19} />
@@ -916,7 +1077,12 @@ function App({ resetSession }) {
                         </div>
                         {!!m.trace?.length && (
                           <details>
-                            <summary>{m.trace.length} tool calls</summary>
+                            <summary>
+                              {m.trace.length}{" "}
+                              {m.trace.length === 1
+                                ? "tool call"
+                                : "tool calls"}
+                            </summary>
                             {m.trace.map((x, j) => (
                               <code key={j}>
                                 {x.ok ? "✓" : "×"} {x.tool} · {x.ms} ms
@@ -955,23 +1121,13 @@ function App({ resetSession }) {
                         {m.cart &&
                           ["preview", "extra"].includes(m.kind) &&
                           k === messages.length - 1 && (
-                            <div className="actions">
-                              <button
-                                className="primary"
-                                onClick={() => send("Yes")}
-                                disabled={busy}
-                              >
-                                {m.kind === "extra"
-                                  ? "Approve total"
-                                  : "Yes, confirm"}
-                              </button>
-                              <button
-                                onClick={() => send("No")}
-                                disabled={busy}
-                              >
-                                No thanks
-                              </button>
-                            </div>
+                            <OrderReview
+                              preview={m.cart}
+                              cart={c}
+                              extra={m.kind === "extra"}
+                              busy={busy}
+                              send={send}
+                            />
                           )}
                       </article>
                     ),
@@ -1019,7 +1175,10 @@ function App({ resetSession }) {
                   disabled={busy}
                 >
                   {busy ? (
-                    <LoaderCircle className="spin" />
+                    <div role="status" className="connecting">
+                      <LoaderCircle size={18} className="spin" />
+                      Connecting to Twiggy…
+                    </div>
                   ) : (
                     <ArrowUp size={22} />
                   )}
@@ -1045,11 +1204,30 @@ function App({ resetSession }) {
             className={
               "dialog" + (modal === "Restaurants" ? " catalogModal" : "")
             }
+            ref={dialog}
+            tabIndex={-1}
+            aria-modal="true"
+            onKeyDown={handleDialogKey}
             role="dialog"
             aria-label={modal}
           >
             <div className="row title">
-              {!["Menu", "Your cart"].includes(modal) && <h2>{modal}</h2>}
+              {modal === "Your cart" ? (
+                <h2>
+                  <ShoppingBag size={21} /> Your cart <span>{count}</span>
+                </h2>
+              ) : (
+                <h2>{modal}</h2>
+              )}
+              {modal === "Your cart" && (
+                <button
+                  className="icon invite"
+                  aria-label="Invite friends"
+                  onClick={() => open("Group order")}
+                >
+                  <Users size={18} />
+                </button>
+              )}
               <button
                 className="icon close"
                 aria-label="Close"
@@ -1098,8 +1276,12 @@ function App({ resetSession }) {
                 orders.map(receipt)
               ) : (
                 <>
-                  <p>Confirmed orders will appear here.</p>
-                  <button className="primary" onClick={() => picks(false)}>
+                  <div className="empty-results">
+                    <ReceiptText size={30} />
+                    <h3>No orders yet</h3>
+                    <p>Your orders will appear here after you confirm them.</p>
+                  </div>
+                  <button className="primary full" onClick={() => picks(false)}>
                     Find a meal for now
                   </button>
                 </>
@@ -1114,6 +1296,7 @@ function App({ resetSession }) {
                   <>
                     <input
                       readOnly
+                      aria-label="Group invitation link"
                       value={link}
                       onFocus={(e) => e.target.select()}
                     />
@@ -1224,6 +1407,19 @@ function App({ resetSession }) {
       {error && (
         <div className="toast" role="status">
           {error}
+          {error === "Added to your cart" &&
+            modal !== "Your cart" &&
+            count > 0 && (
+              <button
+                onClick={() => {
+                  notify("");
+                  open("Your cart");
+                }}
+              >
+                View cart · ₹{c.total}
+                <ChevronRight size={16} />
+              </button>
+            )}
         </div>
       )}
     </>
