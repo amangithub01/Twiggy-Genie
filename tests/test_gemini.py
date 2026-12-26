@@ -220,6 +220,9 @@ def test_flash_model_discovery_filters_and_caches(monkeypatch):
 
 
 def test_stable_flash_only():
+    assert gemini_planner.stable_flash_models(
+        ["gemini-3.8-flash", "gemini-3.6-flash"]
+    ) == ["gemini-3.6-flash", "gemini-3.8-flash"]
     names = [
         "gemini-3.7-flash",
         "gemini-3.10-flash",
@@ -298,7 +301,7 @@ def test_timeout_only_switches_on_next_request(monkeypatch):
             )
         assert (
             kwargs["json"]["generationConfig"]["thinkingConfig"]["thinkingLevel"]
-            == "LOW"
+            == "MINIMAL"
         )
         if "3.8-flash" in url:
             raise httpx.ReadTimeout("timeout")

@@ -12,6 +12,8 @@ from pydantic import ValidationError
 
 log = logging.getLogger(__name__)
 DEFAULT_MODEL = "gemini-2.5-flash"
+# First replacement verified on Render. Only eligible if Google still lists it.
+PREFERRED_FLASH = "gemini-3.6-flash"
 _last_check = {}
 MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 _catalog = None
@@ -72,6 +74,7 @@ def health():
         _catalog[1] if _catalog and time.monotonic() < _catalog[0] else None
     )
     info.setdefault("active_model", None)
+    info["preferred_replacement"] = PREFERRED_FLASH if model == DEFAULT_MODEL else None
     info["cooldown_models"] = [
         name for name, until in _cooldown.items() if until > time.monotonic()
     ]
@@ -223,7 +226,11 @@ def stable_flash_models(models):
         match = re.fullmatch(r"gemini-([0-9]{1,3})(?:[.]([0-9]{1,3}))?-flash", name)
         if match:
             versions[name] = (int(match[1]), int(match[2] or 0))
-    return sorted(versions, key=versions.get, reverse=True)
+    return sorted(
+        versions,
+        key=lambda name: (name == PREFERRED_FLASH, versions[name]),
+        reverse=True,
+    )
 
 
 async def generate(client, key, model, payload, route):
@@ -238,7 +245,7 @@ async def generate(client, key, model, payload, route):
             request = {
                 **payload,
                 "generationConfig": {
-                    "thinkingConfig": {"thinkingLevel": "LOW"},
+                    "thinkingConfig": {"thinkingLevel": "MINIMAL"},
                     "maxOutputTokens": 1024,
                 },
             }
@@ -352,7 +359,7 @@ async def propose(text, prompt, plan_type, metrics):
         "generationConfig": {"temperature": 0},
     }
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(12, connect=5)) as client:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(32, connect=5)) as client:
             response = await generate(client, key, model, payload, route)
             response.raise_for_status()
     except httpx.HTTPStatusError as exc:
