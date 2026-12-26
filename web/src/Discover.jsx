@@ -1,3 +1,4 @@
+import DishOrbitCarousel from "./DishOrbitCarousel";
 import React, { useState, useEffect, useRef } from "react";
 import {
   ArrowUpRight,
@@ -28,6 +29,53 @@ import "@fontsource-variable/fraunces/wght-italic.css";
 import "./discover.css";
 
 const base = (name) => name.split(" (")[0];
+function featured(d, i) {
+  const name = base(d.name),
+    tile = names.indexOf(name);
+  const parts = name.split(" "),
+    subtitle = parts.pop();
+  const portion = d.name.match(/\((.*?)\)/)?.[1] || "Regular";
+  const allergens =
+    d.allergens.map((a) => a.replaceAll("_", " ")).join(", ") || "None listed";
+  return {
+    ...d,
+    title: parts.join(" ") || portion,
+    subtitle,
+    label: d.name,
+    image: "/food/" + Math.floor(tile / 16) + ".webp",
+    position:
+      ((tile % 4) * 100) / 3 +
+      "% " +
+      ((Math.floor(tile / 4) % 4) * 100) / 3 +
+      "%",
+    accent: ["#ffad65", "#b9d69b", "#f6b7ad", "#e4c0ee", "#f9d271", "#83cec3"][
+      i % 6
+    ],
+    eyebrow:
+      "0" +
+      (i + 1) +
+      "   /   " +
+      d.eta +
+      " min   ·   " +
+      (parts.length ? portion : d.veg_type),
+    kitchen: "Dish rating · " + d.prep_minutes + " min prep",
+    description:
+      "Spice " +
+      d.spice_level +
+      "/5 · " +
+      d.veg_type +
+      " · " +
+      d.eta +
+      " min delivery. Allergens — " +
+      allergens +
+      ".",
+    details: [
+      d.veg_type,
+      ...(d.jain_friendly ? ["Jain-friendly"] : []),
+      "Allergens — " + allergens,
+    ],
+  };
+}
 export function Photo({ name }) {
   const n = names.indexOf(base(name));
   if (n < 0)
@@ -91,9 +139,15 @@ export function Discover({
     [failed, fail] = useState(false),
     [retry, reload] = useState(0);
   const rail = useRef();
+  const [feedback, setFeedback] = useState({});
+  function reactTo(id, score) {
+    setFeedback((old) => ({ ...old, [id]: old[id] === score ? 0 : score }));
+    rail.current?.scrollTo({ left: 0 });
+  }
   useEffect(() => {
     let alive = true;
     fail(false);
+    setFeedback({});
     setVenues(null);
     api("search_restaurants", {})
       .then((r) => {
@@ -108,10 +162,17 @@ export function Discover({
   }, [JSON.stringify(p), retry]);
   const restaurants = venues || [];
   const images = covers(restaurants);
-  const picks = images.filter(
-    (d, i) =>
-      d.price <= p.budget &&
-      images.findIndex((x) => base(x.name) === base(d.name)) === i,
+  const seen = new Set();
+  const picks = [...images, ...restaurants.flatMap((v) => v.dishes)].filter(
+    (d) => {
+      if (!d || d.price > p.budget || seen.has(base(d.name))) return false;
+      seen.add(base(d.name));
+      return true;
+    },
+  );
+  const highlights = picks.slice(0, 6).map(featured);
+  const ranked = [...picks].sort(
+    (a, b) => (feedback[b.id] || 0) - (feedback[a.id] || 0),
   );
   const prompts = [
     "Spicy under ₹300",
@@ -154,21 +215,11 @@ export function Discover({
         </div>
       </div>
       <div className="wrap">
-        <section className="cover">
-          <div className="coverArt" />
+        <section className="genie-query">
           <div className="lead">
-            <div className="kicker">
-              <Sparkles size={16} fill="currentColor" /> AI FOOD ASSISTANT
-            </div>
             <h1>
-              What are you
-              <br />
-              craving <i>today?</i>
+              What are you <i>craving?</i>
             </h1>
-            <p>
-              Tell Genie what you like, your budget and how soon
-              <br className="wide" /> you want it. Get picks that fit your diet.
-            </p>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -219,6 +270,24 @@ export function Discover({
             </div>
           </div>
         </section>
+        {highlights.length > 0 && (
+          <DishOrbitCarousel
+            key={highlights.map((d) => d.id).join("-")}
+            dishes={highlights}
+            height="min(49vw, 720px, 85svh)"
+            feedback={feedback}
+            reactTo={reactTo}
+            read={sound.read}
+            preferences={() => open("Preferences")}
+            onMenu={(d) =>
+              open(
+                "Restaurants",
+                restaurants.find((r) => r.id === d.restaurant_id),
+              )
+            }
+            onOrder={(d) => edit(d.id)}
+          />
+        )}
         <div className="mobileLinks">
           <button onClick={start}>
             <Sparkles size={16} />
@@ -282,7 +351,7 @@ export function Discover({
           </button>
         ) : (
           <div className="rail" ref={rail}>
-            {picks.map((d) => {
+            {ranked.map((d) => {
               const qty =
                 me.cart.items.find((i) => i.id === d.id)?.quantity || 0;
               return (

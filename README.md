@@ -29,7 +29,11 @@ python -m uvicorn main:app --host 127.0.0.1 --port 8000
 
 ### Try the demo
 
-Start at `/` for personalized dish cards and nearby restaurants. The region selector changes the delivery city. Open a menu to choose a portion and add it to the cart. Select **Ask Genie** or visit `/#chat` for the conversation and tool trace.
+Start at `/` to explore up to six featured dishes from open restaurants in your city. The carousel respects the profile diet, listed allergens and per-item budget. Select a thumbnail, use arrow keys within the carousel, or swipe across the plate. On larger screens scrolling advances the dishes before continuing to the menu. Reduced-motion mode disables scroll-driven changes and plate transitions.
+
+**View menu** opens the featured restaurant. **Add** updates the cart and leaves checkout for explicit review. The speaker reads the current dish, price and listed allergen information. **Like** moves an item up in Top picks and **Skip** moves it down. This feedback lasts until you leave the page or change your profile.
+
+The region selector changes the delivery city. Open a menu to choose a portion and add it to the cart. Select **Ask Genie** or visit `/#chat` for the conversation and tool trace.
 
 1. A new browser opens as a fresh guest. No shared credentials are required. Select Guest → Create account to test signup and subsequent email login. Guest orders stay in their original session.
 2. Open Preferences. Select Bengaluru, vegetarian, peanut allergy and ₹500 budget. Save. Coordinates are optional.
@@ -141,6 +145,6 @@ Codex assisted with interpreting the brief, implementing the React UI, backend, 
 
 The six challenge files come from the [official v1 archive](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip). JSON seeds the database and CSV is retained for comparison. The score runner alone reads intents.json. The challenge data includes city and location fields but no restaurant photos. The landing image and 46 dish illustrations are AI-generated examples. The mapping in `web/src/dishes.json` assigns each base dish to one tile across three local WebP grids. Portions share an illustration. Restaurant cards select a dish from each menu.
 
-The design draws on [21st’s split landing layout](https://21st.dev/community/sites?site=postmarkapp.com&section=01-section), [menu](https://21st.dev/@olewandowski1/components/menu-1) and [food carousel](https://21st.dev/@kedhareswer/components/dish-orbit-carousel) references. Codex assisted with the redesign, voice troubleshooting, Stripe sandbox and deployment configuration.
+The featured carousel adapts the supplied Dish Orbit Carousel component with GSAP and [Outfit](web/public/orbit-outfit-OFL.txt). The design draws on [21st’s split landing layout](https://21st.dev/community/sites?site=postmarkapp.com&section=01-section), [menu](https://21st.dev/@olewandowski1/components/menu-1) and [food carousel](https://21st.dev/@kedhareswer/components/dish-orbit-carousel) references. Codex assisted with the redesign, voice troubleshooting, Stripe sandbox and deployment configuration.
 
 Additional illustrative photos from Unsplash include [Biryani](https://images.unsplash.com/photo-1589302168068-964664d93dc0) · [Dosa](https://images.unsplash.com/photo-1668236543090-82eba5ee5976) · [Salad](https://images.unsplash.com/photo-1512621776951-a57141f2eefd) · [Curry](https://images.unsplash.com/photo-1603894584373-5ac82b2ae398) · [Noodles](https://images.unsplash.com/photo-1612929633738-8fe44f7ec841) · [Dessert](https://images.unsplash.com/photo-1606313564200-e75d5e30476c). Weather data comes from [Open-Meteo](https://open-meteo.com/).
