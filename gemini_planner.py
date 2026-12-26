@@ -4,6 +4,7 @@ import logging
 import math
 import os
 import re
+import time
 from datetime import UTC, datetime
 
 import httpx
@@ -12,6 +13,37 @@ from pydantic import ValidationError
 log = logging.getLogger(__name__)
 DEFAULT_MODEL = "gemini-2.5-flash"
 _last_check = {}
+MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+_catalog = None
+
+
+async def available_flash_models(client, key):
+    """Discover text-capable Flash IDs for this Render process after a model 404."""
+    global _catalog
+    if _catalog and time.monotonic() < _catalog[0]:
+        return _catalog[1]
+    try:
+        response = await client.get(
+            MODELS_URL,
+            headers={"x-goog-api-key": key},
+            params={"pageSize": 1000},
+            timeout=5,
+        )
+        response.raise_for_status()
+        models = [
+            entry["name"].removeprefix("models/")
+            for entry in response.json()["models"]
+            if "generateContent" in entry.get("supportedGenerationMethods", [])
+            and re.fullmatch(
+                r"models/gemini-(?:[0-9]+(?:[.][0-9]+)?-)?flash(?:-lite)?(?:-latest|-preview(?:-[0-9-]+)?)?",
+                entry.get("name", ""),
+            )
+        ]
+    except (httpx.HTTPError, KeyError, TypeError, AttributeError, ValueError) as exc:
+        log.warning("Gemini model lookup failed type=%s", type(exc).__name__)
+        return []
+    _catalog = time.monotonic() + 900, models
+    return models
 
 
 def config():
@@ -34,6 +66,9 @@ def health():
         info.update(status="error", reason="invalid_model_name")
     elif _last_check.get("model") == model:
         info.update(_last_check)
+    info["available_flash_models"] = (
+        _catalog[1] if _catalog and time.monotonic() < _catalog[0] else None
+    )
     return info
 
 
@@ -197,10 +232,17 @@ async def propose(text, prompt, plan_type, metrics):
     try:
         async with httpx.AsyncClient(timeout=20) as client:
             response = await client.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                f"{MODELS_URL}/{model}:generateContent",
                 headers={"x-goog-api-key": key},
                 json=payload,
             )
+            if response.status_code == 404:
+                models = await available_flash_models(client, key)
+                log.warning(
+                    "Gemini model not found model=%s available_flash_models=%s",
+                    model,
+                    models,
+                )
             response.raise_for_status()
     except httpx.HTTPStatusError as exc:
         return failed(

@@ -16,6 +16,16 @@ def configured(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", " private-test-credential ")
     monkeypatch.setenv("GEMINI_MODEL", " models/gemini-2.5-flash ")
     monkeypatch.setattr(gemini_planner, "_last_check", {})
+    monkeypatch.setattr(gemini_planner, "_catalog", None)
+
+    async def get_models(client, url, **kwargs):
+        assert url == gemini_planner.MODELS_URL
+        assert kwargs["headers"]["x-goog-api-key"] == "private-test-credential"
+        return httpx.Response(
+            200, request=httpx.Request("GET", url), json={"models": []}
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", get_models)
 
 
 def run(monkeypatch, payload, status=200):
@@ -154,3 +164,48 @@ def test_empty_key_and_bad_model(monkeypatch):
     assert metrics["mode"] == "local"
     assert health()["gemini"]["model"] == "gemini-2.5-flash"
     assert health()["gemini"]["status"] == "disabled"
+
+
+def test_flash_model_discovery_filters_and_caches(monkeypatch):
+    fetched = []
+
+    async def list_models(client, url, **kwargs):
+        fetched.append(url)
+        items = [
+            {
+                "name": "models/" + name,
+                "supportedGenerationMethods": ["generateContent"],
+            }
+            for name in [
+                "gemini-3.5-flash",
+                "gemini-3-flash-preview",
+                "gemini-2.5-pro",
+                "gemini-3.1-flash-lite",
+                "gemini-flash-latest",
+                "gemini-3-flash-image",
+            ]
+        ]
+        items.append(
+            {
+                "name": "models/gemini-5-flash",
+                "supportedGenerationMethods": ["embedContent"],
+            }
+        )
+        return httpx.Response(
+            200, request=httpx.Request("GET", url), json={"models": items}
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", list_models)
+
+    async def check():
+        async with httpx.AsyncClient() as client:
+            for _ in range(2):
+                assert await gemini_planner.available_flash_models(client, "dummy") == [
+                    "gemini-3.5-flash",
+                    "gemini-3-flash-preview",
+                    "gemini-3.1-flash-lite",
+                    "gemini-flash-latest",
+                ]
+
+    asyncio.run(check())
+    assert fetched == [gemini_planner.MODELS_URL]
