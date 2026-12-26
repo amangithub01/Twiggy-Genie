@@ -18,6 +18,7 @@ def configured(monkeypatch):
     monkeypatch.setattr(gemini_planner, "_last_check", {})
     monkeypatch.setattr(gemini_planner, "_catalog", None)
     monkeypatch.setattr(gemini_planner, "_replacement", None)
+    monkeypatch.setattr(gemini_planner, "_cooldown", {})
 
     async def get_models(client, url, **kwargs):
         assert url == gemini_planner.MODELS_URL
@@ -282,3 +283,36 @@ def test_model_switch_and_cache(monkeypatch, replacement_code):
     else:
         assert metrics["mode"] == "local fallback"
         assert health()["gemini"]["http_status"] == replacement_code
+
+
+def test_timeout_only_switches_on_next_request(monkeypatch):
+    urls = []
+
+    async def post(self, url, **kwargs):
+        urls.append(url)
+        if "2.5-flash" in url:
+            return httpx.Response(
+                404,
+                request=httpx.Request("POST", url),
+                json={"error": {"message": "unavailable to new users"}},
+            )
+        assert (
+            kwargs["json"]["generationConfig"]["thinkingConfig"]["thinkingLevel"]
+            == "LOW"
+        )
+        if "3.8-flash" in url:
+            raise httpx.ReadTimeout("timeout")
+        return httpx.Response(200, request=httpx.Request("POST", url), json={})
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    monkeypatch.setattr(
+        gemini_planner,
+        "_catalog",
+        (float("inf"), ["gemini-3.7-flash", "gemini-3.8-flash"]),
+    )
+    metrics = {}
+    asyncio.run(agent.plan("find dosa", metrics))
+    assert metrics["reason"] == "timeout" and len(urls) == 2
+    assert health()["gemini"]["cooldown_models"] == ["gemini-3.8-flash"]
+    asyncio.run(agent.plan("find biryani", {}))
+    assert len(urls) == 4 and "3.7-flash" in urls[-1]

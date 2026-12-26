@@ -58,6 +58,7 @@ def test_public_health_reports_config_without_spending_quota(client, monkeypatch
             "status": "untested",
             "available_flash_models": None,
             "active_model": None,
+            "cooldown_models": [],
         }
         assert "example-test-credential" not in response.text
 

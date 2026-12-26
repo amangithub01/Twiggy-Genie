@@ -16,6 +16,7 @@ _last_check = {}
 MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 _catalog = None
 _replacement = None
+_cooldown = {}
 
 
 async def available_flash_models(client, key):
@@ -71,6 +72,9 @@ def health():
         _catalog[1] if _catalog and time.monotonic() < _catalog[0] else None
     )
     info.setdefault("active_model", None)
+    info["cooldown_models"] = [
+        name for name, until in _cooldown.items() if until > time.monotonic()
+    ]
     return info
 
 
@@ -228,15 +232,36 @@ async def generate(client, key, model, payload, route):
 
     async def post(name):
         route["attempted"] = name
-        return await client.post(
-            f"{MODELS_URL}/{name}:generateContent",
-            headers={"x-goog-api-key": key},
-            json=payload,
-        )
+        request = payload
+        if re.fullmatch(r"gemini-3(?:[.]\d+)?-flash", name):
+            # A single tool call needs very little reasoning. Keep Gemini 3's default temperature.
+            request = {
+                **payload,
+                "generationConfig": {
+                    "thinkingConfig": {"thinkingLevel": "LOW"},
+                    "maxOutputTokens": 1024,
+                },
+            }
+        try:
+            return await client.post(
+                f"{MODELS_URL}/{name}:generateContent",
+                headers={"x-goog-api-key": key},
+                json=request,
+            )
+        except httpx.TimeoutException:
+            # A timed-out generation could have been billed. Only route the NEXT
+            # request elsewhere, and never rotate around auth or quota failures.
+            if name != model:
+                _cooldown[name] = time.monotonic() + 300
+            raise
 
     if model != DEFAULT_MODEL:
         return await post(model)
-    if _replacement and time.monotonic() < _replacement[0]:
+    if (
+        _replacement
+        and time.monotonic() < _replacement[0]
+        and _cooldown.get(_replacement[1], 0) <= time.monotonic()
+    ):
         _, selected, reason = _replacement
         route["switch_reason"] = reason
         response = await post(selected)
@@ -258,7 +283,11 @@ async def generate(client, key, model, payload, route):
             provider_detail(response),
         )
     available = stable_flash_models(await available_flash_models(client, key))
-    alternatives = [name for name in available if name not in {model, selected}]
+    alternatives = [
+        name
+        for name in available
+        if name not in {model, selected} and _cooldown.get(name, 0) <= time.monotonic()
+    ]
     for candidate in alternatives[:3]:
         route["switch_reason"] = reason
         log.warning(
@@ -323,7 +352,7 @@ async def propose(text, prompt, plan_type, metrics):
         "generationConfig": {"temperature": 0},
     }
     try:
-        async with httpx.AsyncClient(timeout=20) as client:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(12, connect=5)) as client:
             response = await generate(client, key, model, payload, route)
             response.raise_for_status()
     except httpx.HTTPStatusError as exc:
