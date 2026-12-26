@@ -26,3 +26,21 @@ Keep GEMINI_API_KEY, STRIPE_SECRET_KEY (test only), STRIPE_WEBHOOK_SECRET and DA
 ## 4. Verify before submitting
 
 Open the frontend in a private window. Sign up, change a preference, log out and log back in. Verify the preference is still saved. Check city selection, a menu, chat streaming, cart approval and order tracking. Run `python smoke_mcp.py https://your-api.onrender.com` against the backend. Share the frontend as the live demo and document the Render URLs for POST /api/eval/token and /mcp in the submission README. Keep both available through the judging period.
+
+## Gemini verification on Render
+
+Set `GEMINI_API_KEY` as a server secret on the backend and `GEMINI_MODEL` to `gemini-2.5-flash` or another function-calling model available to that key. Save and deploy. The Docker image reads the environment at runtime. Do not use a Vite variable for the key.
+
+1. Check `/health` or `/api/health`. The `ok` field reports service liveness. The nested `gemini.status` starts as `untested` when configured or `disabled` when the key is missing. Health checks never contact Google.
+2. In Genie ask “Find a spicy vegetarian meal under ₹300”. A successful planner call reports `metrics.mode=gemini` and the model. Recheck health for `ready` or `error`. Each worker remembers its most recent planner attempt until restart. A cart edit or approval uses `rules` and leaves the last planner result intact.
+3. If the reply reports `local fallback`, find `Gemini planner fallback` in Render Logs. The log includes the HTTP status, classified reason and safe diagnostic codes where available. Keys, raw responses and prompts are excluded. A failed call does not disable later attempts.
+4. Add one dish, ask “make it twice the order”, then “2”. The first message doubles the current quantity and the second sets it to two. Each edit replaces the previous preview. Decline with “No thanks” to finish the check without ordering.
+
+| Reason | What to check |
+| --- | --- |
+| `missing_api_key`, `invalid_api_key`, `api_key_expired`, `api_key_reported_leaked` | Set a fresh active Gemini Developer API key in Render. Revoke exposed credentials. |
+| `api_disabled`, `api_key_restricted`, `permission_denied`, `unsupported_region` | Check the Google project, Generative Language API access, server key restrictions and supported service region. |
+| `invalid_model_name`, `model_not_found_or_unsupported` | Check the identifier and generateContent support for this key. |
+| `quota_limit_zero`, `daily_quota_exceeded`, `minute_rate_limit`, `quota_or_rate_limit` | Check model quota, project billing and rate limits in AI Studio. |
+| `timeout`, `transport_error`, `provider_unavailable` | Check network connectivity or provider availability. |
+| `tool_schema_rejected`, `invalid_plan`, `missing_or_invalid_tool_call` | Inspect the log detail and verify function-calling support and argument types. |

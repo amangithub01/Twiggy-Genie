@@ -29,7 +29,8 @@ flowchart TD
 | commerce.py | Typed tools, filters, distance, cart, atomic checkout, tracking |
 | main.py | HTTP boundaries, REST adapters, startup, auth, event streams and shared links |
 | retrieval.py | Character bigram and trigram TF-IDF across the distinct base dish names |
-| agent.py | Local interpretation, Gemini planning, MCP client, dialogue state and approvals |
+| agent.py | Local interpretation, MCP client, dialogue state and approvals |
+| gemini_planner.py | Gemini native function calling, response validation, usage and safe diagnostics |
 | payments.py | Optional Stripe test sessions, return verification and authenticated webhook events |
 | web/src | React components, streamed updates, styling, custom SVG art |
 | tests/test_flow.py | Isolated SQLite regressions |
@@ -47,7 +48,7 @@ flowchart TD
 ## From “spicy under ₹300” to a receipt
 
 1. Resolve the bearer token in HTTP middleware. The server supplies the identity to the commerce layer. Requests cannot select another owner.
-2. Parse the utterance into a typed plan. Local mode combines rules with catalogue-name similarity for misspellings. A matching score below 0.68 is discarded. Optional Gemini uses a structured function call. Unparseable responses fall back locally. No model call handles an approval.
+2. Parse the utterance into a typed plan. Local mode combines rules with catalogue-name similarity for misspellings. A matching score below 0.68 is discarded. Gemini uses the native generateContent API and a single plan_meal function. The backend validates arguments against Plan and records a classified failure before falling back locally. Numeric replies set the active item quantity, and “twice” doubles it. The active dish comes from the most recent successful web or chat edit in this login or the sole remaining cart item. A cart with multiple items and no active dish requires clarification. No model call handles an approval.
 3. Filter open restaurants in the delivery city, then dietary flags, allergens, price, rating, spice and ETA. Exact dish searches match tokens in the same dish name. Restaurant descriptions never enter the model context or tool results. The opening flag in the supplied data is authoritative.
 4. Estimate travel as Haversine kilometres times three minutes per kilometre, rounded up. Add preparation minutes. A supplied latitude and longitude override city-centre coordinates. Street text is a delivery label and has no geocoder.
 5. Ambiguity triggers one question. A specific order can update the cart. Allergy and diet constraints are checked against the stored user profile even for direct tool calls. Preferences mentioned only in a chat turn are search filters. Record permanent restrictions in Preferences. The data describes listed allergens only and cannot establish real kitchen safety.

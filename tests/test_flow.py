@@ -43,6 +43,23 @@ def call(c, tool, **kwargs):
     return r.json()
 
 
+def test_public_health_reports_config_without_spending_quota(client, monkeypatch):
+    import gemini_planner
+
+    monkeypatch.setattr(gemini_planner, "_last_check", {})
+    monkeypatch.setenv("GEMINI_API_KEY", "example-test-credential")
+    monkeypatch.setenv("GEMINI_MODEL", " models/gemini-2.5-flash ")
+    for path in ("/health", "/api/health"):
+        response = client.get(path, headers={"Authorization": ""})
+        assert response.status_code == 200
+        assert response.json()["gemini"] == {
+            "configured": True,
+            "model": "gemini-2.5-flash",
+            "status": "untested",
+        }
+        assert "example-test-credential" not in response.text
+
+
 def test_mandatory_auth(c):
     assert (
         c.post("/mcp", headers={"Authorization": "Bearer invalid"}).status_code == 401
@@ -229,30 +246,89 @@ def test_provider_output_cannot_authorize(c, monkeypatch):
 
     monkeypatch.setenv("GEMINI_API_KEY", "dummy")
 
-    class Response:
-        def raise_for_status(self):
-            pass
+    async def fake(*args, **kwargs):
+        import httpx
 
-        def json(self):
-            return {
-                "choices": [
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", "https://provider.test"),
+            json={
+                "candidates": [
                     {
-                        "message": {
-                            "tool_calls": [
-                                {"function": {"arguments": '{"action":"place_order"}'}}
+                        "content": {
+                            "parts": [
+                                {
+                                    "functionCall": {
+                                        "name": "plan_meal",
+                                        "args": {"action": "place_order"},
+                                    }
+                                }
                             ]
                         }
                     }
                 ]
-            }
-
-    async def fake(*args, **kwargs):
-        return Response()
+            },
+        )
 
     monkeypatch.setattr(agent.httpx.AsyncClient, "post", fake)
     metrics = {}
     proposal = asyncio.run(agent.plan("find dosa", metrics))
     assert proposal.action == "find" and metrics["mode"] == "local fallback"
+
+
+def test_quantity_followups_without_planner(c, monkeypatch):
+    import agent
+
+    async def unexpected(*args, **kwargs):
+        raise AssertionError("Quantity edits should never call Gemini")
+
+    monkeypatch.setattr(agent, "plan", unexpected)
+    call(c, "add_to_cart", dish_id="D0001", quantity=3)
+    first, trace = turn(c, "make it twice the order")
+    assert first["cart"]["items"][0]["quantity"] == 6
+    assert trace == ["view_cart", "add_to_cart", "preview_order"]
+    assert first["metrics"]["mode"] == "rules"
+    second, trace = turn(c, "2")
+    assert second["cart"]["items"][0]["quantity"] == 2
+    assert second["kind"] == "preview"
+    assert first["cart"]["confirmation_id"] != second["cart"]["confirmation_id"]
+    assert (
+        c.post(
+            "/api/place_order",
+            json={"confirmation_id": first["cart"]["confirmation_id"]},
+        ).status_code
+        == 400
+    )
+    assert not c.get("/api/me").json()["orders"]
+    assert turn(c, "0")[0]["kind"] == "clarify"
+    assert turn(c, "100")[0]["kind"] == "clarify"
+    assert call(c, "view_cart")["items"][0]["quantity"] == 2
+
+
+def test_active_cart_item_and_reset(c):
+    assert turn(c, "2")[0]["kind"] == "clarify"
+    call(c, "add_to_cart", dish_id="D0001")
+    another = next(
+        item["id"]
+        for restaurant in call(c, "search_restaurants")["restaurants"]
+        for item in restaurant["dishes"]
+        if item["id"] != "D0001"
+    )
+    call(c, "add_to_cart", dish_id=another)
+    assert "How many" in turn(c, "change quantity")[0]["text"]
+    reply, _ = turn(c, "2")
+    assert {i["id"]: i["quantity"] for i in reply["cart"]["items"]} == {
+        "D0001": 1,
+        another: 2,
+    }
+    c.post("/api/reset")
+    assert turn(c, "2")[0]["kind"] == "clarify"
+    assert turn(c, "add D0001")[0]["kind"] == "preview"
+    reply, _ = turn(c, "double it")
+    assert {i["id"]: i["quantity"] for i in reply["cart"]["items"]} == {
+        "D0001": 4,
+        another: 2,
+    }
 
 
 def confirmed_order(c):
@@ -274,6 +350,7 @@ def test_stripe_disabled_and_cancelled(c, monkeypatch):
 
 def test_stripe_amount_isolation_replay(c, monkeypatch):
     from types import SimpleNamespace
+
     import payments
 
     oid = confirmed_order(c)
@@ -325,7 +402,10 @@ def test_stripe_amount_isolation_replay(c, monkeypatch):
 
 
 def test_signed_stripe_events(c, monkeypatch):
-    import json, hmac, hashlib
+    import hashlib
+    import hmac
+    import json
+
     from payments import Payment
 
     oid = confirmed_order(c)
@@ -384,3 +464,52 @@ def test_menu_photos_cover_catalogue():
     mapped = json.loads(Path("web/src/dishes.json").read_text())
     assert len(set(mapped)) == 46
     assert mapped == sorted({d["name"].split(" (")[0] for d in read("dishes")})
+
+
+def test_chat_recovers_from_gemini_quota_error(c, monkeypatch, caplog):
+    import httpx
+
+    import gemini_planner
+
+    monkeypatch.setattr(gemini_planner, "_last_check", {})
+    monkeypatch.setenv("GEMINI_API_KEY", "private-test-credential")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-2.5-flash")
+    responses = [
+        (429, {"error": {"status": "RESOURCE_EXHAUSTED", "message": "quota"}}),
+        (
+            200,
+            {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "functionCall": {
+                                        "name": "plan_meal",
+                                        "args": {"action": "find", "query": "dosa"},
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        ),
+    ]
+    original = httpx.AsyncClient.post
+
+    async def fake(client, url, **kwargs):
+        if not str(url).startswith("https://generativelanguage.googleapis.com/"):
+            return await original(client, url, **kwargs)
+        code, body = responses.pop(0)
+        return httpx.Response(code, json=body, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake)
+    failed, _ = turn(c, "find dosa")
+    assert failed["metrics"]["reason"] == "quota_or_rate_limit"
+    assert c.get("/health").json()["gemini"]["http_status"] == 429
+    assert "RESOURCE_EXHAUSTED" in caplog.text
+    assert "private-test-credential" not in caplog.text
+    recovered, trace = turn(c, "find dosa")
+    assert "search_restaurants" in trace and recovered["metrics"]["mode"] == "gemini"
+    assert c.get("/api/health").json()["gemini"]["status"] == "ready"

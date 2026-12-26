@@ -24,6 +24,7 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import agent
+import gemini_planner
 import payments
 from commerce import (
     TOOLS,
@@ -57,6 +58,13 @@ transport = mcp.streamable_http_app()
 @asynccontextmanager
 async def lifespan(app):
     seed()
+    status = gemini_planner.health()
+    logging.getLogger("uvicorn.error").info(
+        "Gemini planner configuration model=%s status=%s reason=%s",
+        status["model"],
+        status["status"],
+        status.get("reason"),
+    )
     async with mcp.session_manager.run():
         yield
 
@@ -73,7 +81,10 @@ origins = [
     for origin in os.getenv("ALLOWED_ORIGINS", "").split(",")
     if origin.strip()
 ]
-if any("*" in origin or not origin.startswith(("https://", "http://")) for origin in origins):
+if any(
+    "*" in origin or not origin.startswith(("https://", "http://"))
+    for origin in origins
+):
     raise RuntimeError("ALLOWED_ORIGINS requires exact HTTP or HTTPS origins")
 
 public = {
@@ -155,9 +166,16 @@ class Credentials(BaseModel):
     profile: Profile = Field(default_factory=Profile)
 
 
+@app.get("/health")
 @app.get("/api/health")
 def health():
-    return {"ok": True, "agent": "Gemini" if os.getenv("GEMINI_API_KEY") else "Local"}
+    status = gemini_planner.health()
+    # Liveness checks must never spend quota or restart a healthy local controller.
+    return {
+        "ok": True,
+        "agent": "Local" if status["status"] in {"disabled", "error"} else "Gemini",
+        "gemini": status,
+    }
 
 
 @app.post("/api/eval/token")
@@ -226,8 +244,13 @@ def register(fn):
         },
     )
 
-    def execute(args: body):
-        return fn(**args.model_dump())
+    def execute(args: body, request: Request):
+        result = fn(**args.model_dump())
+        if fn.__name__ == "add_to_cart":
+            state = agent.context(request.state.token)
+            agent.remember_edit(state, args.dish_id, args.mode)
+            agent.context(request.state.token, state)
+        return result
 
     app.add_api_route(
         "/api/" + fn.__name__,
