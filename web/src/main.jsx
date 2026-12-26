@@ -316,9 +316,22 @@ function Explore({ add, group, run, selected }) {
     </>
   );
 }
-function App() {
+// Supabase confirmation links may return tokens in the URL fragment.
+// Remove them immediately. Only a server-verified login starts a Twiggy session.
+function readAuthNotice() {
+  const fragment = new URLSearchParams(location.hash.slice(1));
+  if (!fragment.has("access_token") && !fragment.has("error_code")) return "";
+  history.replaceState(null, "", location.pathname + location.search);
+  return fragment.has("error_code")
+    ? "This confirmation link could not be used. Check your latest email."
+    : "Please log in with your confirmed email.";
+}
+const authNotice = readAuthNotice();
+
+function App({ resetSession, notice }) {
   const [me, setMe] = useState(null),
-    [modal, open] = useState(""),
+    [modal, open] = useState(notice ? "Log in" : ""),
+    [signingIn, setSigningIn] = useState(false),
     [text, type] = useState(""),
     [messages, chat] = useState([]),
     [busy, loading] = useState(false),
@@ -398,10 +411,7 @@ function App() {
     try {
       retry(false);
       if (!storage.getItem("twiggy"))
-        storage.setItem(
-          "twiggy",
-          (await api("eval/token", initial)).token,
-        );
+        storage.setItem("twiggy", (await api("eval/token", initial)).token);
       await refresh();
     } catch (e) {
       if (!storage.getItem("twiggy") && !boot.current) {
@@ -519,15 +529,26 @@ function App() {
   }
   async function auth(e) {
     e.preventDefault();
+    if (signingIn) return;
     const data = Object.fromEntries(new FormData(e.target));
-    run(async () => {
-      const { token } = await api(modal === "Log in" ? "login" : "signup", {
+    setSigningIn(true);
+    try {
+      const result = await api(modal === "Log in" ? "login" : "signup", {
         ...data,
         profile: p,
       });
-      storage.setItem("twiggy", token);
-      location.reload();
-    });
+      if (result.confirmation_required) {
+        open("Check your email");
+        return;
+      }
+      if (!result.token) throw Error("Could not sign in. Please try again.");
+      storage.setItem("twiggy", result.token);
+      resetSession();
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      setSigningIn(false);
+    }
   }
   const picks = (weather) =>
     run(async () => {
@@ -1154,27 +1175,53 @@ function App() {
                 </button>
               </>
             )}
+            {modal === "Check your email" && (
+              <>
+                <p>
+                  If you’re new, follow the confirmation link in your inbox
+                  before logging in. Already registered? Log in with your
+                  existing password.
+                </p>
+                <button className="primary full" onClick={() => open("Log in")}>
+                  Go to login
+                </button>
+              </>
+            )}
             {["Log in", "Sign up"].includes(modal) && (
-              <form onSubmit={auth}>
+              <form key={modal} onSubmit={auth}>
+                {notice && modal === "Log in" && <p role="status">{notice}</p>}
+                {me.auth_provider === "supabase" && (
+                  <small>Sign-in by Supabase Auth</small>
+                )}
                 <p>
                   Save your preferences and future orders. Your guest cart stays
                   in the guest session.
                 </p>
                 <label>
                   Email
-                  <input name="email" type="email" required />
+                  <input
+                    name="email"
+                    type="email"
+                    autoComplete="email"
+                    required
+                  />
                 </label>
                 <label>
                   Password
                   <input
                     name="password"
+                    autoComplete={
+                      modal === "Log in" ? "current-password" : "new-password"
+                    }
                     minLength="8"
                     type="password"
                     placeholder="At least 8 characters"
                     required
                   />
                 </label>
-                <button className="primary full">{modal}</button>
+                <button disabled={signingIn} className="primary full">
+                  {signingIn ? "Please wait…" : modal}
+                </button>
                 <button
                   type="button"
                   className="browse"
@@ -1195,7 +1242,7 @@ function App() {
                     run(async () => {
                       await api("logout", {});
                       storage.removeItem("twiggy");
-                      location.reload();
+                      resetSession();
                     })
                   }
                 >
@@ -1214,4 +1261,15 @@ function App() {
     </>
   );
 }
-createRoot(document.querySelector("#root")).render(<App />);
+// Reset private UI and stream state even if storage is limited to this tab.
+function SessionRoot() {
+  const [generation, change] = useState(0);
+  return (
+    <App
+      key={generation}
+      notice={generation ? "" : authNotice}
+      resetSession={() => change((n) => n + 1)}
+    />
+  );
+}
+createRoot(document.querySelector("#root")).render(<SessionRoot />);
