@@ -127,6 +127,8 @@ These results apply to local mode, with test data the developer could inspect. T
 
 ## Hosting
 
+For separate hosting, follow [Render with Vercel or AWS Amplify](DEPLOY.md).
+
 Use the Dockerfile on a host supporting long-lived HTTP responses. Set the public hostname in ALLOWED_HOSTS, configure a persistent PostgreSQL database and apply provider rate and spending limits. Use one app worker for this demo. Configure health checks at `/api/health`. Keep response buffering disabled for event streams. Run the smoke test and evaluator against the public origin. Verify in an incognito window and keep the service available through 31 January as required by the challenge.
 
 ### Embedded previews

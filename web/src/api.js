@@ -1,4 +1,8 @@
 import { storage } from "./storage";
+// Empty for the bundled Docker app. Static deployments call Render directly.
+const base = (import.meta.env.VITE_API_URL || "").trim().replace(/\/+$/, "");
+const apiRoot = base + "/api/";
+
 export function auth() {
   return {
     Authorization: "Bearer " + storage.getItem("twiggy"),
@@ -6,7 +10,7 @@ export function auth() {
   };
 }
 export async function api(path, data, method) {
-  const r = await fetch("/api/" + path, {
+  const r = await fetch(apiRoot + path, {
     headers: auth(),
     method: method || (data ? "POST" : "GET"),
     body: data ? JSON.stringify(data) : undefined,
@@ -23,7 +27,7 @@ export async function api(path, data, method) {
   return v;
 }
 export async function events(path, data, onData, signal) {
-  const response = await fetch("/api/" + path, {
+  const response = await fetch(apiRoot + path, {
     method: data ? "POST" : "GET",
     headers: auth(),
     body: data ? JSON.stringify(data) : undefined,

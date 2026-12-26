@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
+from starlette.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import agent
@@ -65,7 +66,16 @@ app.include_router(payments.router)
 hosts = ["127.0.0.1", "localhost", "testserver"] + [
     s.strip() for s in os.getenv("ALLOWED_HOSTS", "").split(",") if s.strip()
 ]
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
+if render_host := os.getenv("RENDER_EXTERNAL_HOSTNAME"):
+    hosts.append(render_host)
+origins = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv("ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+]
+if any("*" in origin or not origin.startswith(("https://", "http://")) for origin in origins):
+    raise RuntimeError("ALLOWED_ORIGINS requires exact HTTP or HTTPS origins")
+
 public = {
     "/api/stripe/webhook",
     "/api/eval/token",
@@ -88,7 +98,7 @@ class Identity:
         if (
             origin
             and urlsplit(origin).netloc != req.headers.get("host")
-            and origin not in os.getenv("ALLOWED_ORIGINS", "").split(",")
+            and origin not in origins
         ):
             return await JSONResponse({"detail": "Origin not allowed"}, 403)(
                 scope, receive, send
@@ -116,6 +126,15 @@ class Identity:
 
 
 app.add_middleware(Identity)
+# Handle browser preflights before bearer authentication, including streaming calls.
+if origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_methods=["GET", "POST", "PUT", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
 app.router.routes.extend(transport.routes)
 
 
