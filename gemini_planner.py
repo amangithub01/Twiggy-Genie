@@ -15,7 +15,7 @@ DEFAULT_MODEL = "gemini-2.5-flash"
 _last_check = {}
 MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 _catalog = None
-_stable_check = None
+_replacement = None
 
 
 async def available_flash_models(client, key):
@@ -70,16 +70,17 @@ def health():
     info["available_flash_models"] = (
         _catalog[1] if _catalog and time.monotonic() < _catalog[0] else None
     )
-    info["stable_api_check"] = (
-        _stable_check if _stable_check and _stable_check["model"] == model else None
-    )
+    info.setdefault("active_model", None)
     return info
 
 
-def record(model, reason=None, http_status=None):
+def record(model, reason=None, http_status=None, *, attempted=None, switch_reason=None):
     global _last_check
     _last_check = {
         "model": model,
+        "attempted_model": attempted,
+        "active_model": None if reason else attempted,
+        "model_switch_reason": switch_reason,
         "status": "error" if reason else "ready",
         "checked_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "http_status": http_status,
@@ -211,59 +212,67 @@ def usage_cost(usage, metrics):
         log.warning("Gemini pricing is invalid. Cost unavailable for this request.")
 
 
-async def generate(client, key, model, payload):
-    """Try the identical model on v1 only for ambiguous beta endpoint 404s."""
-    global _stable_check
+def stable_flash_models(models):
+    # Avoid rolling aliases, previews, non-text variants, Pro and Lite.
+    versions = {}
+    for name in models:
+        match = re.fullmatch(r"gemini-([0-9]{1,3})(?:[.]([0-9]{1,3}))?-flash", name)
+        if match:
+            versions[name] = (int(match[1]), int(match[2] or 0))
+    return sorted(versions, key=versions.get, reverse=True)
 
-    async def post(version):
+
+async def generate(client, key, model, payload, route):
+    """Only an unavailable 2.5 Flash can initiate a switch. Never retry a quota failure."""
+    global _replacement
+
+    async def post(name):
+        route["attempted"] = name
         return await client.post(
-            f"https://generativelanguage.googleapis.com/{version}/models/{model}:generateContent",
+            f"{MODELS_URL}/{name}:generateContent",
             headers={"x-goog-api-key": key},
             json=payload,
         )
 
-    cached = _catalog and time.monotonic() < _catalog[0]
-    if (
-        cached
-        and _stable_check
-        and _stable_check["model"] == model
-        and _stable_check["http_status"] == 200
-    ):
-        return await post("v1")
-    result = await post("v1beta")
-    if result.status_code != 404:
-        return result
-    reason = api_reason(result)
-    models = await available_flash_models(client, key)
-    log.warning(
-        "Gemini API version=v1beta model=%s http_status=404 reason=%s detail=%s listed=%s",
-        model,
-        reason,
-        provider_detail(result),
-        model in models,
-    )
-    if (
-        model not in models
-        or (cached and _stable_check and _stable_check["model"] == model)
-        or reason
-        not in {"model_not_found_or_unsupported", "model_unavailable_for_api_version"}
-    ):
-        return result
-    stable = await post("v1")
-    _stable_check = {
-        "model": model,
-        "http_status": stable.status_code,
-        "reason": None if stable.is_success else api_reason(stable),
-    }
-    if stable.is_success:
-        return stable
-    log.warning(
-        "Gemini API version=v1 model=%s http_status=%s reason=%s",
-        model,
-        stable.status_code,
-        _stable_check["reason"],
-    )
-    return result
+    if model != DEFAULT_MODEL:
+        return await post(model)
+    if _replacement and time.monotonic() < _replacement[0]:
+        _, selected, reason = _replacement
+        route["switch_reason"] = reason
+        response = await post(selected)
+        if response.status_code != 404:
+            return response
+        _replacement = None
+    else:
+        response = await post(model)
+        if response.status_code != 404:
+            return response
+        reason = api_reason(response)
+        if not reason.startswith("model_"):
+            return response
+        selected = model
+        log.warning(
+            "Gemini model=%s http_status=404 reason=%s detail=%s",
+            model,
+            reason,
+            provider_detail(response),
+        )
+    available = stable_flash_models(await available_flash_models(client, key))
+    alternatives = [name for name in available if name not in {model, selected}]
+    for candidate in alternatives[:3]:
+        route["switch_reason"] = reason
+        log.warning(
+            "Gemini trying stable replacement model=%s requested=%s reason=%s",
+            candidate,
+            model,
+            reason,
+        )
+        response = await post(candidate)
+        if response.is_success:
+            _replacement = (time.monotonic() + 900, candidate, reason)
+        if response.status_code != 404:
+            break
+    return response
 
 
 async def propose(text, prompt, plan_type, metrics):
@@ -272,12 +281,14 @@ async def propose(text, prompt, plan_type, metrics):
         metrics.update(mode="local", reason="missing_api_key")
         return None
 
+    route = {"attempted": model}
+
     def failed(reason, code=None, detail=None):
-        record(model, reason, code)
+        record(model, reason, code, **route)
         metrics.update(mode="local fallback", reason=reason, cost_usd=None)
         log.warning(
             "Gemini planner fallback model=%s http_status=%s reason=%s detail=%s",
-            model,
+            route["attempted"],
             code,
             reason,
             detail,
@@ -313,7 +324,7 @@ async def propose(text, prompt, plan_type, metrics):
     }
     try:
         async with httpx.AsyncClient(timeout=20) as client:
-            response = await generate(client, key, model, payload)
+            response = await generate(client, key, model, payload, route)
             response.raise_for_status()
     except httpx.HTTPStatusError as exc:
         return failed(
@@ -359,9 +370,16 @@ async def propose(text, prompt, plan_type, metrics):
     except (KeyError, IndexError, TypeError, AttributeError):
         return failed("invalid_response_shape", response.status_code)
 
-    metrics.update(mode="gemini", model=model, cost_usd=None)
+    metrics.update(mode="gemini", model=route["attempted"], cost_usd=None)
+    if route["attempted"] != model:
+        metrics.update(
+            requested_model=model, model_switch_reason=route["switch_reason"]
+        )
     usage = data.get("usageMetadata")
     if isinstance(usage, dict):
         usage_cost(usage, metrics)
-    record(model, http_status=response.status_code)
+        if route["attempted"] != model:
+            # The configured unit prices describe the requested model only.
+            metrics["cost_usd"] = None
+    record(model, http_status=response.status_code, **route)
     return plan

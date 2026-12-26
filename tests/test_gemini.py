@@ -17,7 +17,7 @@ def configured(monkeypatch):
     monkeypatch.setenv("GEMINI_MODEL", " models/gemini-2.5-flash ")
     monkeypatch.setattr(gemini_planner, "_last_check", {})
     monkeypatch.setattr(gemini_planner, "_catalog", None)
-    monkeypatch.setattr(gemini_planner, "_stable_check", None)
+    monkeypatch.setattr(gemini_planner, "_replacement", None)
 
     async def get_models(client, url, **kwargs):
         assert url == gemini_planner.MODELS_URL
@@ -218,27 +218,67 @@ def test_flash_model_discovery_filters_and_caches(monkeypatch):
     assert fetched == [gemini_planner.MODELS_URL]
 
 
-def test_same_model_stable_route(monkeypatch):
+def test_stable_flash_only():
+    names = [
+        "gemini-3.7-flash",
+        "gemini-3.10-flash",
+        "gemini-4-flash-preview",
+        "gemini-5-pro",
+        "gemini-6-flash-lite",
+        "gemini-flash-latest",
+    ]
+    assert gemini_planner.stable_flash_models(names) == [
+        "gemini-3.10-flash",
+        "gemini-3.7-flash",
+    ]
+
+
+@pytest.mark.parametrize("replacement_code", [200, 403, 429, 503])
+def test_model_switch_and_cache(monkeypatch, replacement_code):
     urls = []
 
     async def post(self, url, **kwargs):
         urls.append(url)
-        code = 404 if "v1beta" in url else 200
-        return httpx.Response(code, request=httpx.Request("POST", url), json={})
+        if "2.5-flash" in url:
+            return httpx.Response(
+                404,
+                request=httpx.Request("POST", url),
+                json={"error": {"message": "unavailable to new users"}},
+            )
+        call = {"name": "plan_meal", "args": {"action": "find", "query": "dosa"}}
+        data = {"candidates": [{"content": {"parts": [{"functionCall": call}]}}]}
+        return httpx.Response(
+            replacement_code, request=httpx.Request("POST", url), json=data
+        )
 
     monkeypatch.setattr(httpx.AsyncClient, "post", post)
     monkeypatch.setattr(
-        gemini_planner, "_catalog", (float("inf"), ["gemini-2.5-flash"])
+        gemini_planner,
+        "_catalog",
+        (
+            float("inf"),
+            [
+                "gemini-2.5-flash",
+                "gemini-3.7-flash",
+                "gemini-3.8-flash",
+                "gemini-4-flash-preview",
+            ],
+        ),
     )
-
-    async def check():
-        async with httpx.AsyncClient() as client:
-            for _ in range(2):
-                result = await gemini_planner.generate(
-                    client, "dummy", "gemini-2.5-flash", {}
-                )
-                assert result.is_success
-
-    asyncio.run(check())
-    assert len(urls) == 3 and "v1beta" in urls[0] and urls[1] == urls[2]
-    assert all(url.endswith("/gemini-2.5-flash:generateContent") for url in urls)
+    metrics = {}
+    asyncio.run(agent.plan("find dosa", metrics))
+    assert len(urls) == 2 and "3.8-flash:" in urls[-1]
+    assert (
+        health()["gemini"]["model_switch_reason"] == "model_not_available_to_new_users"
+    )
+    if replacement_code == 200:
+        assert metrics["mode"] == "gemini"
+        assert (
+            metrics["model"] == health()["gemini"]["active_model"] == "gemini-3.8-flash"
+        )
+        assert metrics["requested_model"] == "gemini-2.5-flash"
+        asyncio.run(agent.plan("find dosa", {}))
+        assert len(urls) == 3 and urls[1] == urls[2]
+    else:
+        assert metrics["mode"] == "local fallback"
+        assert health()["gemini"]["http_status"] == replacement_code

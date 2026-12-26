@@ -55,7 +55,7 @@ Copy `.env.example` to `.env` only when changing settings. Never commit the resu
 | ALLOWED_HOSTS | Comma-separated public hostnames without scheme, path or port. localhost and 127.0.0.1 work by default. |
 | ALLOWED_ORIGINS | Exact extra browser origins, if needed. Prefer a same-origin web client and an external SDK client. |
 | GEMINI_API_KEY | Blank runs local rules and character-level TF-IDF. Set on the server to enable Gemini function calling on free-text search turns. Those messages go to Google. |
-| GEMINI_MODEL | Choose a function-calling model enabled for the provider account. Default is gemini-2.5-flash. |
+| GEMINI_MODEL | Choose a function-calling model enabled for the provider account. Default is gemini-2.5-flash. If it returns a model 404, Genie selects an available numbered stable Flash model. See [Render diagnostics](DEPLOY.md#stable-flash-replacement). |
 | INPUT_USD_PER_MILLION and OUTPUT_USD_PER_MILLION | Current provider prices for cost estimates. Unknown paid usage is reported as null. |
 
 ### Voice on desktop and mobile

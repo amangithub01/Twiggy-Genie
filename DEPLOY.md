@@ -45,5 +45,8 @@ Set `GEMINI_API_KEY` as a server secret on the backend and `GEMINI_MODEL` to `ge
 | `timeout`, `transport_error`, `provider_unavailable` | Check network connectivity or provider availability. |
 | `tool_schema_rejected`, `invalid_plan`, `missing_or_invalid_tool_call` | Inspect the log detail and verify function-calling support and argument types. |
 
+### Stable Flash replacement
 
-If a listed model returns an ambiguous 404 on v1beta, the app checks the same function call with the same model on v1 once per catalogue refresh. See `gemini.stable_api_check` for that result. An explicit retirement or new-user restriction skips the second attempt. Availability in the models list alone does not prove the account can generate responses.
+When `gemini-2.5-flash` returns a model-related HTTP 404, Genie tries the newest numbered stable Flash model advertised for generateContent. It tries at most three alternative IDs, continuing only on another 404. Preview, rolling, Lite and Pro models are excluded. An authentication, quota or server error stops the sequence. The selected route is cached for 15 minutes per process. Set another explicit model name to pin it.
+
+Health reports the configured `model`, the `attempted_model`, the successful `active_model` and any `model_switch_reason`. A successful replacement reports `gemini` in chat metrics with the actual model. Cost stays unknown for a different model because configured unit prices may differ.
