@@ -72,13 +72,17 @@ Copy `.env.example` to `.env` only when changing settings. Never commit the resu
 2. Allow the microphone in the browser’s site controls and the device’s privacy settings. Reload after changing permissions. Tap the microphone, dictate a request, stop and review it before sending.
 3. Turn on spoken replies in chat or tap the speaker on one reply. Speech recognition availability varies by browser and may require internet access. The browser may send audio to its speech service. Keyboard dictation also works in the text field.
 
-### Stripe test checkout
+### Test payments
 
-Payment is optional after order confirmation. The simulation and MCP tools work with no Stripe account. With no key the payment button opens a setup explanation.
+Payment is optional after order confirmation. The simulation and MCP tools work with no Stripe account. **Pay with QR / UPI** works without Stripe. The browser renders a demo QR locally with the order reference, INR amount and a deliberately invalid payee address. Decoding the QR is optional. Never send money. **Confirm test payment** records a simulation on the signed-in customer’s order. Opening the QR or scanning it cannot mark an order paid. If a Stripe test checkout was left open for this order, confirmation checks its state and closes the unpaid session before recording the simulation.
 
-1. Copy `.env.example` to `.env` if needed. Set `STRIPE_SECRET_KEY` to a Stripe sandbox secret beginning with `sk_test_`. Keep it on the server and out of Git. Set `PUBLIC_BASE_URL` to the exact address you use, such as `http://127.0.0.1:8000` locally or your public HTTPS origin without a path. Restart the server.
+For Stripe Checkout, use a sandbox key and test cards only.
+
+1. Set `STRIPE_SECRET_KEY` on the server. A restricted test key (`rk_test_`) needs permission to create, read and expire Checkout Sessions. A sandbox secret (`sk_test_`) also works. Leave `PUBLIC_BASE_URL` blank to use `RENDER_EXTERNAL_URL`, then `RENDER_EXTERNAL_HOSTNAME`, then the local default `http://127.0.0.1:8000`. For a separate frontend set its HTTPS origin explicitly. Trailing slashes are removed. Restart after changes.
 2. Confirm a simulated order, open **My orders** and select **Pay with Stripe**. On Stripe’s hosted test page use `4242 4242 4242 4242`, a future expiry and any three-digit CVC. Use test details only. The server verifies the returned session before marking the receipt paid.
 3. For updates when users close the Stripe tab, register `https://YOUR_DOMAIN/api/stripe/webhook` for `checkout.session.completed` in the sandbox and set `STRIPE_WEBHOOK_SECRET` to that endpoint’s signing secret. Restart the server. Local redirect verification also works without a webhook.
+
+For failed sessions check the order card and Render logs. Errors report the Stripe error class, provider message, and available code, parameter and request ID. Credentials are redacted. The checkout uses `allowed_payment_method_types` to restrict the sandbox to cards.
 
 ### MCP connection
 
@@ -123,6 +127,8 @@ python -m playwright install chromium
 python tests/ui_smoke.py http://127.0.0.1:8000
 ```
 
+To check QR payments locally, install `pillow` and `zxing-cpp` alongside Playwright and run `python tests/ui_payment.py http://127.0.0.1:8000`. This creates simulated orders in a local database, intercepts the Stripe request for an error case, decodes each rendered QR and confirms the demo payment across three screen sizes.
+
 The evaluator creates isolated guest users, streams the supplied text through Genie, inspects the cart and orders, and sends affirmative turns for required checkouts. It compares structured outcomes against the expected constraints. It exits with code 1 after writing results when any task fails. Evaluation creates simulated orders and can incur provider charges when Gemini is enabled.
 
 ### Recorded results
@@ -143,7 +149,7 @@ These results apply to local mode, with test data the developer could inspect. T
 
 - **Implemented and tested locally** — signup/login, guest tokens, user isolation, search, menus, cart changes, approvals, status simulation, cancellation, web chat, MCP transport, handling of diet and allergen labels, order recall, group contributions, time-based suggestions and weather lookup with fallback.
 - **Browser-dependent** — speech input and spoken replies rely on browser support, permissions and usually HTTPS. Short Hinglish commands are supported locally. Richer language depends on the model. Voice hardware was not tested.
-- **Pending external validation** — Stripe sandbox with account credentials, live Gemini connection, HTTPS deployment and official hidden tests. Stripe tests use simulated SDK responses and locally signed webhook fixtures. Check the live URL and public repository in an incognito window before submission.
+- **Pending external validation** — Completion of a hosted Stripe card payment, delivery of a real sandbox webhook and official hidden tests. Automated Stripe tests use simulated SDK responses and locally signed webhook fixtures. Check the live URL and public repository in an incognito window before submission.
 
 ## Hosting
 

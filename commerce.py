@@ -80,6 +80,7 @@ class Preview(Cart):
 
 
 class Receipt(Cart):
+    qr_demo_paid: bool = False
     order_id: str
     created: float
     status: str

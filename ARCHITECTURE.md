@@ -31,7 +31,7 @@ flowchart TD
 | retrieval.py | Character bigram and trigram TF-IDF across the distinct base dish names |
 | agent.py | Local interpretation, MCP client, dialogue state and approvals |
 | gemini_planner.py | Gemini native function calling, response validation, usage and safe diagnostics |
-| payments.py | Optional Stripe test sessions, return verification and authenticated webhook events |
+| payments.py | Stripe test sessions, verified returns, signed webhook events and simulated QR confirmation |
 | web/src | React components, streamed updates, styling, custom SVG art |
 | tests/test_flow.py | Isolated SQLite regressions |
 | smoke_mcp.py | Network client that exercises the actual Streamable HTTP endpoint |
@@ -59,7 +59,9 @@ flowchart TD
 
 ## Payment and audio boundaries
 
-Stripe test checkout runs separately from order placement. The server resolves the authenticated owner and reads prices from the confirmed order, converts INR to paise and reuses open sessions. The test_payments row belongs to one order and records the Stripe session ID and verified payment state. Only a session retrieved from Stripe or a signed completion event can mark a receipt paid. Both paths check the session, order, test mode, currency, amount and status. Test payments have no effect on the delivery clock. The demo does not model refunds or close an already opened Stripe session when cancelling an order.
+QR confirmation uses `POST /api/payments/qr/confirm`. The server locks the customer’s order, rejects cancellations, and reads the stored total. It records `qr_demo_paid` in the order summary so earlier receipts default to unpaid without a migration. Retries are idempotent. A pending Stripe session is checked and expired before switching methods. The QR embeds an invalid test address, amount, short display ID and full reference. It never initiates a bank transaction.
+
+Stripe test checkout runs separately from order placement. The server resolves the authenticated owner and reads prices from the confirmed order, converts INR to paise and reuses open sessions. The test_payments row belongs to one order and records the Stripe session ID and verified payment state. Only a session retrieved from Stripe or a signed completion event can mark a Stripe payment verified. Both paths check the session, order, test mode, currency, amount and status. Test payments have no effect on the delivery clock. The demo does not model refunds or close an already opened Stripe session when cancelling an order.
 
 Voice input writes to the editable draft. Sending and order approval remain explicit user actions. Browsers require a secure context for microphone access. An optional Caddy reverse proxy terminates HTTPS and forwards the web, API, event stream and MCP traffic on one origin.
 

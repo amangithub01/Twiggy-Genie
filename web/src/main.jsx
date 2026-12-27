@@ -3,6 +3,7 @@ import React, { useState, useRef, useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
   CreditCard,
+  QrCode,
   Square,
   House,
   CookingPot,
@@ -48,6 +49,7 @@ import {
   DeliveryFields,
   distanceLabel,
 } from "./Account";
+import { QrPayment } from "./QrPayment";
 import { useVoice } from "./Voice";
 import { Discover, Photo, covers, SpeechHint } from "./Discover";
 
@@ -428,6 +430,8 @@ function App({ resetSession }) {
     [home, setHome] = useState(!location.hash || location.hash === "#home"),
     [selected, select] = useState(null),
     [paying, setPaying] = useState(false),
+    [qrOrder, setQrOrder] = useState(null),
+    [paymentError, setPaymentError] = useState(null),
     [link, share] = useState(""),
     [offline, retry] = useState(false);
   const [group, join] = useState(
@@ -872,24 +876,32 @@ function App({ resetSession }) {
       </div>
     </>
   );
-  function pay(id) {
-    if (!me.stripe.enabled) {
-      open("Stripe test checkout");
-      return;
-    }
-    run(async () => {
-      setPaying(true);
-      try {
-        const result = await api("stripe/checkout", { order_id: id });
-        if (result.paid) {
-          await refresh();
-          return;
-        }
+  const qrTarget =
+    qrOrder && (orders.find((v) => v.order_id === qrOrder.order_id) || qrOrder);
+  async function pay(id, qr = false) {
+    if (paying) return;
+    setPaying(true);
+    setPaymentError(null);
+    try {
+      const result = await api(qr ? "payments/qr/confirm" : "stripe/checkout", {
+        order_id: id,
+      });
+      if (!qr && !result.paid) {
         location.assign(result.url);
-      } finally {
-        setPaying(false);
+        return;
       }
-    });
+      await refresh();
+      if (qr) open("My orders");
+      toast(
+        result.method === "qr_demo"
+          ? "QR test payment confirmed."
+          : "Stripe test payment verified.",
+      );
+    } catch (err) {
+      setPaymentError({ id, message: err.message });
+    } finally {
+      setPaying(false);
+    }
   }
   function receipt(order) {
     const o = orders.find((v) => v.order_id === order.order_id) || order;
@@ -928,28 +940,43 @@ function App({ resetSession }) {
         ))}
         <b>₹{o.total}</b>
         <small>{o.address}</small>
-        {me.stripe.paid.includes(o.order_id) ? (
+        {me.stripe.paid.includes(o.order_id) || o.qr_demo_paid ? (
           <div className="safe">
-            <Check size={16} /> Stripe test payment verified
+            <Check size={16} />{" "}
+            {o.qr_demo_paid
+              ? "QR / UPI test payment confirmed"
+              : "Stripe test payment verified"}
           </div>
         ) : (
           o.status !== "CANCELLED" && (
             <>
-              <button
-                className="stripe"
-                disabled={paying}
-                onClick={() => pay(o.order_id)}
-              >
-                <CreditCard size={17} />{" "}
-                {me.stripe.enabled
-                  ? "Pay ₹" + o.total + " with Stripe"
-                  : "Stripe test checkout"}
-              </button>
-              <small>
-                {me.stripe.enabled
-                  ? "Optional test payment · No real charge"
-                  : "Sandbox setup required · No real charge"}
-              </small>
+              <div className="payment-options">
+                <button
+                  className="stripe"
+                  disabled={paying}
+                  onClick={() => pay(o.order_id)}
+                >
+                  <CreditCard size={17} /> Pay ₹{o.total} with Stripe
+                </button>
+                <button
+                  className="upi"
+                  disabled={paying}
+                  onClick={() => {
+                    setPaymentError(null);
+                    setQrOrder(o);
+                    open("Pay with QR / UPI");
+                  }}
+                >
+                  <QrCode size={18} /> Pay with QR / UPI
+                </button>
+              </div>
+              <small>Test payments only · No real charge</small>
+              {paymentError?.id === o.order_id &&
+                modal !== "Pay with QR / UPI" && (
+                  <p role="alert" className="payment-error">
+                    {paymentError.message}
+                  </p>
+                )}
             </>
           )
         )}
@@ -1245,16 +1272,20 @@ function App({ resetSession }) {
                 <X size={19} />
               </button>
             </div>
-            {modal === "Stripe test checkout" && (
+            {modal === "Pay with QR / UPI" && qrTarget && (
               <>
-                <p>
-                  This demo accepts Stripe test cards only. Checkout is
-                  unavailable until the host adds the test secret and return URL
-                  to the server.
-                </p>
-                <button className="primary" onClick={() => open("My orders")}>
-                  Back to orders
-                </button>
+                <QrPayment
+                  order={qrTarget}
+                  stripePaid={me.stripe.paid.includes(qrTarget.order_id)}
+                  busy={paying}
+                  onConfirm={() => pay(qrTarget.order_id, true)}
+                  back={() => open("My orders")}
+                />
+                {paymentError?.id === qrTarget.order_id && (
+                  <p className="payment-error" role="alert">
+                    {paymentError.message}
+                  </p>
+                )}
               </>
             )}
             {modal === "Menu" && nav}

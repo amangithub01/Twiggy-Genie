@@ -1,6 +1,8 @@
 """Optional Stripe test payments against confirmed simulated orders."""
 
+import logging
 import os
+import re
 from urllib.parse import urlsplit
 
 import stripe
@@ -12,7 +14,10 @@ from sqlalchemy.orm import Session
 from commerce import owned, principal
 from storage import Base, RuleError, engine
 
-router = APIRouter(prefix="/api/stripe")
+router = APIRouter(prefix="/api")
+logger = logging.getLogger("uvicorn.error")
+# Stripe's default INFO log can contain the provider's unsanitized error message.
+logging.getLogger("stripe").setLevel(logging.WARNING)
 
 
 class Payment(Base):
@@ -24,22 +29,47 @@ class Payment(Base):
 
 
 def settings():
-    secret = os.getenv("STRIPE_SECRET_KEY", "")
-    base = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
-    parsed = urlsplit(base)
-    allowed = parsed.scheme == "https" or (
-        parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1")
+    secret = os.getenv("STRIPE_SECRET_KEY", "").strip()
+    if not secret:
+        raise ValueError("STRIPE_SECRET_KEY is missing. Configure a Stripe test key.")
+    if not secret.startswith(("sk_test_", "rk_test_")):
+        raise ValueError(
+            "STRIPE_SECRET_KEY must be a test secret or restricted test key."
+        )
+
+    # Only use server-controlled origins. Never redirect based on a client Host header.
+    hostname = os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip()
+    render_url = os.getenv("RENDER_EXTERNAL_URL", "").strip() or (
+        "https://" + hostname if hostname else ""
     )
+    base = (
+        os.getenv("PUBLIC_BASE_URL", "").strip()
+        or render_url
+        or "http://127.0.0.1:8000"
+    ).rstrip("/")
+    invalid = "PUBLIC_BASE_URL must be an HTTPS origin without credentials, a path or query. Localhost also supports HTTP."
+    try:
+        parsed = urlsplit(base)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        raise ValueError(invalid) from None
+    local = host in ("localhost", "127.0.0.1", "::1")
     if (
-        not secret.startswith("sk_test_")
-        or not allowed
-        or not parsed.hostname
-        or parsed.username
+        not host
+        or port == 0
+        or parsed.username is not None
         or parsed.path
         or parsed.query
         or parsed.fragment
+        or re.search(r"[\s\\?#]", base)
+        or (parsed.scheme != "https" and not (local and parsed.scheme == "http"))
     ):
-        return None
+        raise ValueError(invalid)
+    if local and render_url:
+        raise ValueError(
+            "PUBLIC_BASE_URL points to localhost on Render. Remove it to use the Render URL."
+        )
     return secret, base
 
 
@@ -47,16 +77,51 @@ def info(db):
     paid = db.scalars(
         select(Payment.order_id).filter_by(user_id=principal.get(), paid=True)
     )
-    return {"enabled": bool(settings()), "paid": list(paid)}
+    try:
+        settings()
+        problem = None
+    except ValueError as exc:
+        problem = str(exc)
+    return {"enabled": not problem, "configuration_error": problem, "paid": list(paid)}
 
 
 def client():
-    config = settings()
-    if not config:
-        raise HTTPException(
-            503, "Stripe test mode needs a test secret and public base URL."
+    try:
+        secret, _ = settings()
+    except ValueError as exc:
+        logger.error("Stripe configuration error: %s", exc)
+        raise HTTPException(503, str(exc)) from None
+    return stripe.StripeClient(secret, max_network_retries=1).v1.checkout.sessions
+
+
+def stripe_error(exc, operation):
+    # Keep Stripe's explanation and support reference, never log keys or raw bodies.
+    message = getattr(exc, "user_message", None) or str(exc)
+    if isinstance(exc, stripe.APIConnectionError):
+        message = message.split("(Network error", 1)[0]
+    details = " ".join(
+        str(part)
+        for part in (
+            type(exc).__name__,
+            exc.code,
+            getattr(exc, "param", None),
+            message,
+            exc.request_id,
         )
-    return stripe.StripeClient(config[0], max_network_retries=1).v1.checkout.sessions
+        if part
+    )
+    for variable in ("STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"):
+        value = os.getenv(variable, "").strip()
+        if value:
+            details = details.replace(value, "[redacted]")
+    details = re.sub(
+        r"(?i)\b(?:(?:sk|rk|pk|cs)_(?:test|live)_|whsec_|acct_)[^\s,;]+",
+        "[redacted]",
+        details,
+    )
+    details = " ".join(details.split())[:900]
+    logger.error("Stripe %s HTTP %s: %s", operation, exc.http_status, details)
+    return HTTPException(502, f"Stripe {operation} — {details}")
 
 
 def checkout_link(session):
@@ -91,14 +156,14 @@ class Checkout(BaseModel):
     order_id: str
 
 
-@router.post("/checkout")
+@router.post("/stripe/checkout")
 def checkout(body: Checkout):
     with Session(engine) as db, db.begin():
         order = owned(db, body.order_id)
         if order.cancelled:
             raise RuleError("Cancelled orders cannot be paid.")
         payment = db.get(Payment, order.id)
-        if payment and payment.paid:
+        if order.summary.get("qr_demo_paid") or (payment and payment.paid):
             raise RuleError("Already paid.")
         gateway = client()
         base = settings()[1]
@@ -128,20 +193,17 @@ def checkout(body: Checkout):
                     "mode": "payment",
                     "client_reference_id": order.id,
                     "metadata": {"application": "twiggy_genie"},
-                    "payment_method_types": ["card"],
+                    "allowed_payment_method_types": ["card"],
                     "line_items": items,
                     "success_url": base + "/?checkout={CHECKOUT_SESSION_ID}",
                     "cancel_url": base + "/?checkout=cancel",
                 },
                 options={
-                    "idempotency_key": f"twiggy-{order.id}-{payment.session_id if payment else 'first'}"
+                    "idempotency_key": f"twiggy-v2-{order.id}-{payment.session_id if payment else 'first'}"
                 },
             )
-        except stripe.StripeError:
-            raise HTTPException(
-                502,
-                "Stripe checkout unavailable. Check test credentials and try again.",
-            ) from None
+        except stripe.StripeError as exc:
+            raise stripe_error(exc, "checkout") from None
         link = checkout_link(session)
         if not payment:
             payment = Payment(order_id=order.id, user_id=order.user_id)
@@ -154,7 +216,7 @@ class Return(BaseModel):
     session_id: str
 
 
-@router.post("/verify")
+@router.post("/stripe/verify")
 def returned(body: Return):
     with Session(engine) as db, db.begin():
         payment = db.scalar(
@@ -166,16 +228,48 @@ def returned(body: Return):
             raise RuleError("Checkout not found for this account.")
         try:
             return verify(db, payment, client().retrieve(payment.session_id))
-        except stripe.StripeError:
-            raise HTTPException(
-                502, "Could not verify payment. Recheck from My orders."
-            ) from None
+        except stripe.StripeError as exc:
+            raise stripe_error(exc, "verification") from None
 
 
-@router.post("/webhook")
+@router.post("/payments/qr/confirm")
+def confirm_qr(body: Checkout):
+    """Record a simulation only. No bank or Stripe payment is attested here."""
+    with Session(engine) as db, db.begin():
+        order = owned(db, body.order_id)
+        if order.cancelled:
+            raise RuleError("Cancelled orders cannot be paid.")
+        result = {
+            "order_id": order.id,
+            "amount": order.summary["total"],
+            "method": "qr_demo",
+        }
+        if order.summary.get("qr_demo_paid"):
+            return result
+        payment = db.get(Payment, order.id)
+        if payment:
+            if payment.paid:
+                raise RuleError("Already paid with Stripe.")
+            # An abandoned Stripe tab must not remain payable after QR confirmation.
+            try:
+                gateway = client()
+                session = gateway.retrieve(payment.session_id)
+                if verify(db, payment, session)["paid"]:
+                    return {**result, "method": "stripe"}
+                if session.status == "open":
+                    session = gateway.expire(payment.session_id)
+                if session.status != "expired":
+                    raise RuleError("Stripe payment is processing. Check My orders.")
+            except stripe.StripeError as exc:
+                raise stripe_error(exc, "checkout status") from None
+        order.summary = {**order.summary, "qr_demo_paid": True}
+        return result
+
+
+@router.post("/stripe/webhook")
 async def webhook(request: Request):
-    secret = os.getenv("STRIPE_WEBHOOK_SECRET")
-    if not secret or not settings():
+    secret = os.getenv("STRIPE_WEBHOOK_SECRET", "").strip()
+    if not secret:
         raise HTTPException(503, "Webhook not configured.")
     try:
         event = stripe.Webhook.construct_event(
@@ -189,7 +283,10 @@ async def webhook(request: Request):
             payment = db.scalar(select(Payment).filter_by(session_id=session.id))
             if payment:
                 verify(db, payment, session)
-            elif getattr(getattr(session, "metadata", None), "application", None) == "twiggy_genie":
+            elif (
+                getattr(getattr(session, "metadata", None), "application", None)
+                == "twiggy_genie"
+            ):
                 # Checkout can finish before our session mapping commits.
                 # Ask Stripe to retry without accepting an unbound payment.
                 raise HTTPException(503, "Waiting for the checkout record.")

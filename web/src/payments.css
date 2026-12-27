@@ -1,0 +1,78 @@
+.payment-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+  gap: 9px;
+  margin-top: 14px;
+}
+.payment-options button {
+  margin: 0;
+  min-height: 46px;
+  padding: 10px 8px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.payment-options .upi {
+  background: white;
+  border: 1px solid #ccd7cb;
+  color: #244d36;
+}
+.payment-options .upi:hover {
+  background: #eef6eb;
+}
+.payment-error {
+  overflow-wrap: anywhere;
+  padding: 10px 12px;
+  color: #962f14;
+  background: #fff0e7;
+  font-size: 14px;
+  border-radius: 10px;
+}
+.qr-payment {
+  text-align: center;
+  padding-top: 4px;
+}
+.qr-payment .demo-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #8e350d;
+  border-radius: 99px;
+  background: #ffefe1;
+  padding: 6px 12px;
+}
+.qr-payment h3 {
+  margin: 12px 0 4px;
+  font-size: 38px;
+  line-height: 1.1;
+  letter-spacing: -0.045em;
+}
+.qr-payment p {
+  margin: 0 auto 16px;
+  color: #635b52;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.qr-frame {
+  background: #faf7f1;
+  border-radius: 18px;
+  display: grid;
+  place-items: center;
+  padding: 15px;
+  margin-bottom: 16px;
+}
+.qr-frame svg {
+  width: min(100%, 216px);
+  height: auto;
+  border-radius: 12px;
+  box-shadow: 0 2px 12px #45281112;
+}
+.qr-payment .qr-note {
+  max-width: 340px;
+}
+.qr-payment .browse {
+  margin: 12px auto 0;
+  min-height: 38px;
+}
