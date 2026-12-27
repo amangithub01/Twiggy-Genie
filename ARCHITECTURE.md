@@ -7,7 +7,10 @@ flowchart TD
     A[React browser] -->|Chat and SSE| B[FastAPI and Genie]
     A -->|JSON cart and profile controls| D[Authenticated REST]
     B --> E[Local parser and TF-IDF index]
-    B -. optional planning call .-> F[Gemini]
+    B -. planning .-> P[Provider routing]
+    P -->|First| Q[Groq function calling]
+    P -->|Fallback| F[Gemini function calling]
+    P -->|No usable result| E
     B -->|MCP Python ClientSession| C[Streamable HTTP /mcp]
     G[External MCP client] -->|Bearer token| C
     C --> H[Commerce functions and policy checks]
@@ -30,6 +33,8 @@ flowchart TD
 | main.py | HTTP boundaries, REST adapters, startup, auth, event streams and shared links |
 | retrieval.py | Character bigram and trigram TF-IDF across the distinct base dish names |
 | agent.py | Local interpretation, MCP client, dialogue state and approvals |
+| llm.py | Shared HTTP client, provider deadlines, cooldowns and health |
+| groq_planner.py | Groq OpenAI-compatible tool schemas, selection, validation and token usage |
 | gemini_planner.py | Gemini native function calling, response validation, usage and safe diagnostics |
 | payments.py | Stripe test sessions, verified returns, signed webhook events and simulated QR confirmation |
 | web/src | React components, streamed updates, styling, custom SVG art |
@@ -49,7 +54,7 @@ flowchart TD
 ## From “spicy under ₹300” to a receipt
 
 1. Resolve the bearer token in HTTP middleware. The server supplies the identity to the commerce layer. Requests cannot select another owner.
-2. Parse the utterance into a typed plan. Local mode combines rules with catalogue-name similarity for misspellings. A matching score below 0.68 is discarded. Gemini uses the native generateContent API and a single plan_meal function. The backend validates arguments against Plan and records a classified failure before falling back locally. Numeric replies set the active item quantity, and “twice” doubles it. The active dish comes from the most recent successful web or chat edit in this login or the sole remaining cart item. A cart with multiple items and no active dish requires clarification. No model call handles an approval.
+2. Parse the utterance into a typed plan. Local mode combines rules with catalogue-name similarity for misspellings. A matching score below 0.68 is discarded. Groq selects a function using schemas from the co-hosted MCP server. Its restaurant search adapter accepts two extra hints (action and quantity) that the controller consumes before MCP execution. Gemini uses the native generateContent API and a single plan_meal function. The provider layer validates proposals before the controller runs tools. A failed inference can switch providers without replaying a cart mutation. Direct model requests to place or cancel an order cannot bypass the explicit dialogue branches. Numeric replies set the active item quantity, and “twice” doubles it. The active dish comes from the most recent successful web or chat edit in this login or the sole remaining cart item. A cart with multiple items and no active dish requires clarification. No model call handles an approval.
 3. Filter open restaurants in the delivery city, then dietary flags, allergens, price, rating, spice and ETA. Exact dish searches match tokens in the same dish name. Restaurant descriptions never enter the model context or tool results. The opening flag in the supplied data is authoritative.
 4. Estimate travel as Haversine kilometres times three minutes per kilometre, rounded up. Add preparation minutes. Use the unrounded distance for ETA and store the displayed distance with each order item. Older orders can omit it. Coordinates override the city centre. The browser requests location only on explicit action and compares the result with public city centres locally. The user saves the coordinate pair with the profile. Street text is a delivery label and has no geocoder.
 5. Ambiguity triggers one question. A specific order can update the cart. Allergy and diet constraints are checked against the stored user profile even for direct tool calls. Preferences mentioned only in a chat turn are search filters. Record permanent restrictions in Preferences. The data describes listed allergens only and cannot establish real kitchen safety.
@@ -69,6 +74,6 @@ Voice input writes to the editable draft. Sending and order approval remain expl
 
 A single process serves the compiled client and API. The agent uses the MCP SDK over in-process ASGI HTTP. This avoids a self-network dependency and preserves the protocol. A separate network smoke test covers external connectivity. The catalogue scan is small here. At higher load, normalize menu attributes, index spatial data and replace polling with a change feed.
 
-The web assistant streams tool events and chunks of the composed response. Gemini, when enabled, supplies the plan. The deterministic controller composes the final text. Local mode has limited language coverage. Browser speech recognition may use a browser vendor's service. Weather requests use only the selected city's coordinates.
+The web assistant streams tool events and chunks of the composed response. Free-text turns try Groq, Gemini and local interpretation in order, skipping unavailable providers. The deterministic controller composes the final text. Local mode has limited language coverage. Browser speech recognition may use a browser vendor's service. Weather requests use only the selected city's coordinates.
 
 For exposed hosting use HTTPS, restricted allowed hosts, request-size and rate limits, model spend limits and guest-data cleanup. Add database migrations before changing the schema of a persistent deployment. This is a simulation and does not collect payments or dispatch food.

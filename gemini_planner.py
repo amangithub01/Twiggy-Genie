@@ -11,7 +11,9 @@ import httpx
 from pydantic import ValidationError
 
 log = logging.getLogger(__name__)
-DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+LEGACY_MODEL = "gemini-2.5-flash"
+AUTO_FLASH = {DEFAULT_MODEL, LEGACY_MODEL}
 # First replacement verified on Render. Only eligible if Google still lists it.
 PREFERRED_FLASH = "gemini-3.6-flash"
 _last_check = {}
@@ -50,13 +52,22 @@ async def available_flash_models(client, key):
     return models
 
 
+def legacy_render_default():
+    # Older Render setups explicitly pinned the now-retired default.
+    return bool(os.getenv("RENDER_EXTERNAL_HOSTNAME")) and (
+        os.getenv("GEMINI_MODEL", "").strip().removeprefix("models/") == LEGACY_MODEL
+    )
+
+
 def config():
     key = os.getenv("GEMINI_API_KEY", "").strip()
     model = (
         os.getenv("GEMINI_MODEL", "").strip().removeprefix("models/") or DEFAULT_MODEL
     )
+    if legacy_render_default():
+        model = DEFAULT_MODEL
     # Only safe model identifiers can appear in URLs, logs and public health data.
-    if not re.fullmatch(r"gemini-[a-z0-9][a-z0-9.-]{0,79}", model):
+    if model == key or not re.fullmatch(r"gemini-[a-z0-9][a-z0-9.-]{0,79}", model):
         model = None
     return key, model
 
@@ -64,6 +75,8 @@ def config():
 def health():
     key, model = config()
     info = {"configured": bool(key), "model": model, "status": "untested"}
+    if legacy_render_default():
+        info["migrated_from"] = LEGACY_MODEL
     if not key:
         info.update(status="disabled", reason="missing_api_key")
     elif not model:
@@ -74,7 +87,7 @@ def health():
         _catalog[1] if _catalog and time.monotonic() < _catalog[0] else None
     )
     info.setdefault("active_model", None)
-    info["preferred_replacement"] = PREFERRED_FLASH if model == DEFAULT_MODEL else None
+    info["preferred_replacement"] = PREFERRED_FLASH if model in AUTO_FLASH else None
     info["cooldown_models"] = [
         name for name, until in _cooldown.items() if until > time.monotonic()
     ]
@@ -198,7 +211,7 @@ def schema_for(plan_type):
     return {"type": "OBJECT", "properties": properties, "required": ["action"]}
 
 
-def usage_cost(usage, metrics):
+def usage_cost(usage, metrics, prefix=""):
     inputs = usage.get("promptTokenCount")
     outputs = usage.get("candidatesTokenCount")
     thoughts = usage.get("thoughtsTokenCount", 0)
@@ -207,7 +220,7 @@ def usage_cost(usage, metrics):
     metrics.update(input_tokens=inputs, output_tokens=outputs + thoughts)
     try:
         prices = [
-            os.getenv(f"{kind}_USD_PER_MILLION", "").strip()
+            os.getenv(f"{prefix}{kind}_USD_PER_MILLION", "").strip()
             for kind in ("INPUT", "OUTPUT")
         ]
         if not all(prices):
@@ -218,7 +231,7 @@ def usage_cost(usage, metrics):
             raise ValueError
         metrics["cost_usd"] = cost
     except (ValueError, OverflowError):
-        log.warning("Gemini pricing is invalid. Cost unavailable for this request.")
+        log.warning("Model pricing is invalid. Cost unavailable for this request.")
 
 
 def stable_flash_models(models):
@@ -236,21 +249,26 @@ def stable_flash_models(models):
 
 
 async def generate(client, key, model, payload, route):
-    """Only an unavailable 2.5 Flash can initiate a switch. Never retry a quota failure."""
+    """Only an unavailable default or legacy Flash can initiate a switch. Never retry a quota failure."""
     global _replacement
 
     async def post(name):
         route["attempted"] = name
-        request = payload
-        if re.fullmatch(r"gemini-3(?:[.]\d+)?-flash", name):
-            # A single tool call needs very little reasoning. Keep Gemini 3's default temperature.
-            request = {
-                **payload,
-                "generationConfig": {
-                    "thinkingConfig": {"thinkingLevel": "LOW"},
-                    "maxOutputTokens": 1024,
-                },
+        config = {"maxOutputTokens": 768}
+        if name.startswith("gemini-3"):
+            # Flash-Lite has no OFF level. MINIMAL is the documented near-off setting.
+            level = (
+                "MINIMAL"
+                if "flash-lite" in name or name == "gemini-3.6-flash"
+                else "LOW"
+            )
+            config["thinkingConfig"] = {
+                "thinkingLevel": level,
+                "includeThoughts": False,
             }
+        elif name.startswith("gemini-2.5-flash"):
+            config["thinkingConfig"] = {"thinkingBudget": 0}
+        request = {**payload, "generationConfig": config}
         try:
             response = await client.post(
                 f"{MODELS_URL}/{name}:generateContent",
@@ -274,7 +292,7 @@ async def generate(client, key, model, payload, route):
                 _cooldown[name] = time.monotonic() + 300
             raise
 
-    if model != DEFAULT_MODEL:
+    if model not in AUTO_FLASH:
         return await post(model)
     if (
         _replacement
@@ -301,7 +319,10 @@ async def generate(client, key, model, payload, route):
             reason,
             provider_detail(response),
         )
-    available = stable_flash_models(await available_flash_models(client, key))
+    listed = await available_flash_models(client, key)
+    available = stable_flash_models(listed)
+    if DEFAULT_MODEL in listed:
+        available.insert(0, DEFAULT_MODEL)
     alternatives = [
         name
         for name in available
@@ -323,7 +344,7 @@ async def generate(client, key, model, payload, route):
     return response
 
 
-async def propose(text, prompt, plan_type, metrics):
+async def propose(text, prompt, plan_type, metrics, client):
     key, model = config()
     if not key:
         metrics.update(mode="local", reason="missing_api_key")
@@ -368,13 +389,12 @@ async def propose(text, prompt, plan_type, metrics):
                 "allowedFunctionNames": ["plan_meal"],
             }
         },
-        "generationConfig": {"temperature": 0},
     }
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(32, connect=5)) as client:
-            response = await generate(client, key, model, payload, route)
-            response.raise_for_status()
+        response = await generate(client, key, model, payload, route)
+        response.raise_for_status()
     except httpx.HTTPStatusError as exc:
+        metrics["retry_after"] = exc.response.headers.get("retry-after")
         return failed(
             api_reason(exc.response),
             exc.response.status_code,

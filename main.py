@@ -24,7 +24,7 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import agent
-import gemini_planner
+import llm
 import payments
 from commerce import (
     TOOLS,
@@ -58,14 +58,10 @@ transport = mcp.streamable_http_app()
 @asynccontextmanager
 async def lifespan(app):
     seed()
-    status = gemini_planner.health()
     logging.getLogger("uvicorn.error").info(
-        "Gemini planner configuration model=%s status=%s reason=%s",
-        status["model"],
-        status["status"],
-        status.get("reason"),
+        "Planner preference=%s", llm.health()["preferred_provider"]
     )
-    async with mcp.session_manager.run():
+    async with llm.pool(), mcp.session_manager.run():
         yield
 
 
@@ -180,13 +176,8 @@ class Signup(Credentials):
 @app.get("/health")
 @app.get("/api/health")
 def health():
-    status = gemini_planner.health()
-    # Liveness checks must never spend quota or restart a healthy local controller.
-    return {
-        "ok": True,
-        "agent": "Local" if status["status"] in {"disabled", "error"} else "Gemini",
-        "gemini": status,
-    }
+    # No network probes or billed generations.
+    return {"ok": True, **llm.health()}
 
 
 @app.post("/api/eval/token")
@@ -299,7 +290,7 @@ async def chat(req: Request, msg: Message):
                 words = result["text"].split()
                 for i in range(0, len(words), 3):
                     await queue.put({"delta": " ".join(words[i : i + 3]) + " "})
-                    await asyncio.sleep(0.012)
+                    await asyncio.sleep(0)
                 await queue.put({"result": result})
             except Exception:
                 logging.getLogger(__name__).exception("Conversation failed")

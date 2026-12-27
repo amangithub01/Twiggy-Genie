@@ -10,8 +10,9 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from pydantic import BaseModel, Field
 
-import gemini_planner
-from commerce import history
+import llm
+from commerce import can_eat, history
+from groq_planner import Tool
 from retrieval import match
 from storage import Allergen, Diet, Login, RuleError, Session, digest, engine
 
@@ -233,9 +234,35 @@ Use query for a short dish or venue keyword only. Use cuisine only if explicit.
 Use order for explicit add/order requests, find for suggestions, swap for replacements,
 edit for quantity changes and clarify if unclear. Price is the total INR cap. No invented limits.
 Possible cuisines: North Indian, South Indian, Street Food, Chinese, Healthy, Biryani, Seafood, Desserts."""
-    proposal = await gemini_planner.propose(text, prompt, Plan, metrics)
+    proposal = await llm.propose(text, prompt, Plan, metrics)
     if proposal is None:
         return base
+    if isinstance(proposal, Tool):
+        if proposal.name == "add_to_cart":
+            # Only look up an explicitly named dish. Never trust model-supplied
+            # quantities, removal modes, or another customer's selection.
+            requested = proposal.args["dish_id"].lower()
+            if (
+                re.fullmatch("d[0-9]{4}", requested)
+                and requested in text
+                and re.search(r"\b(add|order|buy)\b", text)
+            ):
+                base.query = requested
+                base.action = "order"
+            return base
+        return proposal
+    changes = ("order", "edit", "swap")
+    if (
+        proposal.action in changes
+        and base.action not in changes
+        and not re.search(
+            r"\b(bring|deliver|i want|i'd like|i would like|can i get|pack|send|replace|change)\b",
+            text,
+        )
+    ):
+        proposal.action = base.action
+    if not proposal.query and base.query and base.action != "swap":
+        proposal.query = base.query
     proposal.exclude_allergens = list(
         set(proposal.exclude_allergens + base.exclude_allergens)
     )
@@ -250,7 +277,7 @@ Possible cuisines: North Indian, South Indian, Street Food, Chinese, Healthy, Bi
         proposal.action = base.action
     if base.quantity > 1:
         proposal.quantity = base.quantity
-    if base.action == "order" and base.quantity > 1:
+    if base.action == "order" and proposal.action == "find":
         proposal.action = "order"
     return proposal
 
@@ -466,7 +493,7 @@ async def dialogue(t, p, state, call, metrics):
             return ask("Which dish should I add?")
         await call("add_to_cart", dish_id=state["choices"][index])
         return await review()
-    # These edits are deterministic even if Gemini is unavailable. A bare
+    # These edits are deterministic even if both providers are unavailable. A bare
     # number sets the quantity. "Twice" multiplies the current cart value.
     requested = quantity_request(t)
     active = (
@@ -491,6 +518,45 @@ async def dialogue(t, p, state, call, metrics):
     if requested is not None:
         return await set_quantity(requested)
     spec = Plan(**alternatives) if alternatives else await plan(t, metrics)
+    if isinstance(spec, Tool):
+        # Dispatch through this user's MCP client. A model can request a preview
+        # but the explicit approval branch above is the only path to place_order.
+        if spec.name == "view_cart":
+            return answer(f"Your cart total is ₹{cart['total']}.", "cart", cart=cart)
+        if spec.name == "preview_order":
+            return await review()
+        if spec.name == "get_menu":
+            rid = spec.args["restaurant_id"].upper()
+            if not re.fullmatch("R[0-9]{3}", rid) or rid.lower() not in t:
+                return ask("Which restaurant’s menu would you like?")
+            venue = await call("get_menu", restaurant_id=rid)
+            if venue["city"] != p["city"] or not venue["is_open"]:
+                return answer("That restaurant is unavailable for delivery.", "blocked")
+            limits = interpret(t)
+            options = [
+                d
+                for d in venue["dishes"]
+                if can_eat(d, p["diet"], p["allergens"])
+                and can_eat(d, limits.diet or "nonveg", limits.exclude_allergens)
+                and (not limits.max_price or d["price"] <= limits.max_price)
+                and (not limits.max_eta or d["eta"] <= limits.max_eta)
+            ]
+            state["choices"] = [d["id"] for d in options]
+            return answer("Menu from " + venue["name"], "suggest", items=options)
+        if spec.name == "track_order":
+            orders = history()
+            if not orders:
+                return answer("You have no previous orders.")
+            target = next((o for o in orders if o["order_id"].lower() in t), orders[0])
+            order = await call("track_order", order_id=target["order_id"])
+            return answer(
+                "Order · " + order["status"].replace("_", " ").lower(),
+                "tracking",
+                order=order,
+            )
+        if spec.name == "cancel_order":
+            return ask("To cancel your latest order, type “cancel last order”.")
+        return ask("Review your cart and confirm the total before ordering.")
     if spec.action == "clarify":
         return ask("What would you like to eat — a dosa, biryani or something else?")
     if spec.action == "edit":

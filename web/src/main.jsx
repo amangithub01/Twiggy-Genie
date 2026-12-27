@@ -722,7 +722,7 @@ function App({ resetSession }) {
       <div className="sidebottom">
         <div className="mode">
           <i />
-          {me.agent === "Local" ? "Local assistant" : "Gemini assistant"}
+          {me.agent} assistant
         </div>
         {me.email ? (
           <button className="person" onClick={() => open("Account")}>

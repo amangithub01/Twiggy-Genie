@@ -1,27 +1,14 @@
 """Isolated DB, API, tool contract and dialogue regressions."""
 
-import os
-import tempfile
 import time
 import uuid
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-root = tempfile.TemporaryDirectory()
-os.environ["DATABASE_URL"] = "sqlite:///" + str(Path(root.name) / "test.db")
-os.environ["GEMINI_API_KEY"] = ""
 from evaluate import turn
-from main import app
 from storage import Login, Order, User, digest, engine, read
-
-
-@pytest.fixture(scope="module")
-def client():
-    with TestClient(app) as browser:
-        yield browser
 
 
 @pytest.fixture
@@ -535,6 +522,12 @@ def test_chat_recovers_from_gemini_quota_error(c, monkeypatch, caplog):
     assert c.get("/health").json()["gemini"]["http_status"] == 429
     assert "RESOURCE_EXHAUSTED" in caplog.text
     assert "private-test-credential" not in caplog.text
+    import llm
+
+    paused, _ = turn(c, "find dosa")
+    assert paused["metrics"]["reason"] == "cooldown"
+    assert len(responses) == 1
+    llm._pauses.clear()
     recovered, trace = turn(c, "find dosa")
     assert "search_restaurants" in trace and recovered["metrics"]["mode"] == "gemini"
     assert c.get("/api/health").json()["gemini"]["status"] == "ready"

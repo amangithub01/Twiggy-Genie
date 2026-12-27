@@ -8,6 +8,7 @@ import pytest
 
 import agent
 import gemini_planner
+import llm
 from main import health
 
 
@@ -122,6 +123,7 @@ def test_bad_response(monkeypatch, payload, reason, caplog):
 
 def test_recovery_without_valid_pricing(monkeypatch):
     run(monkeypatch, {}, 429)
+    llm._pauses.clear()  # Simulate the end of Retry-After.
     monkeypatch.setenv("INPUT_USD_PER_MILLION", "unknown")
     monkeypatch.setenv("OUTPUT_USD_PER_MILLION", "1")
     plan, metrics = run(
@@ -171,7 +173,7 @@ def test_empty_key_and_bad_model(monkeypatch):
     metrics = {}
     asyncio.run(agent.plan("find dosa", metrics))
     assert metrics["mode"] == "local"
-    assert health()["gemini"]["model"] == "gemini-2.5-flash"
+    assert health()["gemini"]["model"] == "gemini-3.5-flash-lite"
     assert health()["gemini"]["status"] == "disabled"
 
 
@@ -319,5 +321,6 @@ def test_timeout_only_switches_on_next_request(monkeypatch):
     asyncio.run(agent.plan("find dosa", metrics))
     assert metrics["reason"] == "timeout" and len(urls) == 2
     assert health()["gemini"]["cooldown_models"] == ["gemini-3.8-flash"]
+    llm._pauses.clear()  # Next eligible attempt after a transport timeout.
     asyncio.run(agent.plan("find biryani", {}))
     assert len(urls) == 4 and "3.7-flash" in urls[-1]

@@ -62,9 +62,22 @@ Copy `.env.example` to `.env` only when changing settings. Never commit the resu
 | DATABASE_URL | Blank uses SQLite. For hosting use a PostgreSQL URL such as `postgresql://USER:PASSWORD@HOST/DB?sslmode=require`. |
 | ALLOWED_HOSTS | Comma-separated public hostnames without scheme, path or port. localhost and 127.0.0.1 work by default. |
 | ALLOWED_ORIGINS | Exact extra browser origins, if needed. Prefer a same-origin web client and an external SDK client. |
-| GEMINI_API_KEY | Blank runs local rules and character-level TF-IDF. Set on the server to enable Gemini function calling on free-text search turns. Those messages go to Google. |
-| GEMINI_MODEL | Choose a function-calling model enabled for the provider account. Default is gemini-2.5-flash. If it returns a model 404, Genie selects an available numbered stable Flash model. See [Render diagnostics](DEPLOY.md#stable-flash-replacement). |
-| INPUT_USD_PER_MILLION and OUTPUT_USD_PER_MILLION | Current provider prices for cost estimates. Unknown paid usage is reported as null. |
+| GROQ_API_KEY | Optional server secret for the preferred OpenAI-compatible planner at `https://api.groq.com/openai/v1`. |
+| GROQ_MODEL | Defaults to `openai/gpt-oss-20b`. A missing or retired default may switch once to `openai/gpt-oss-120b`. A 429 skips directly to Gemini. |
+| GEMINI_API_KEY | Optional Google Developer API key. Used when Groq is absent or unavailable. |
+| GEMINI_MODEL | Defaults to `gemini-3.5-flash-lite`. The retired 2.5 Flash pin on Render migrates to this default. Other explicit model IDs take precedence. |
+| GROQ_INPUT_USD_PER_MILLION and GROQ_OUTPUT_USD_PER_MILLION | Optional Groq unit prices. Leave blank if unknown. |
+| INPUT_USD_PER_MILLION and OUTPUT_USD_PER_MILLION | Optional Gemini unit prices. Unpriced generations and automatic model switches report a null cost. |
+
+### How chat and voice choose a provider
+
+Set keys in the backend environment and redeploy. You can omit both model variables. Never put a key in a Vite variable, browser bundle or Git commit. Typed messages and reviewed voice transcripts use the same `/api/chat` stream. Free-text requests can go to Groq and, on failure, Google. The planner receives the current text and tool definitions. The MCP bearer token, profile, previous orders and raw tool results stay on the server.
+
+1. Groq gets up to four seconds to propose one tool call. Its adapter uses the eight registered MCP schemas and validates arguments. The controller resolves IDs, applies restrictions and runs the required sequence through the authenticated MCP client.
+2. A rate limit, timeout, API error or unusable tool response triggers Gemini when configured. Gemini has a six-second overall deadline. Flash-Lite uses [MINIMAL thinking](https://ai.google.dev/gemini-api/docs/thinking), the lowest supported setting. Models in the 2.5 Flash family use a zero thinking budget.
+3. If no provider succeeds, local rules and catalogue matching continue the conversation. Numeric edits, approvals, cancellations and other direct commands normally skip inference. Provider fallback happens before any proposed cart mutation. A confirmation still requires a live preview and explicit consent.
+
+Check `/api/health` for `preferred_provider`, `active_provider`, `active_model` and `last_error`. The active provider is null before a configured planner runs. The last error is a classified diagnostic retained across recovery. No prompt, key or raw error body is returned. Each response also carries its own `metrics.mode` and, when applicable, `metrics.fallback_from`. See [Render diagnostics](DEPLOY.md#provider-verification-on-render).
 
 ### Voice on desktop and mobile
 
@@ -125,7 +138,10 @@ For an optional browser check, run these commands with the local server running 
 python -m pip install playwright
 python -m playwright install chromium
 python tests/ui_smoke.py http://127.0.0.1:8000
+python tests/ui_voice.py http://127.0.0.1:8000
 ```
+
+The voice test injects recognition results into Chromium and sends them through the normal composer, chat, and MCP routes. It declines the preview and clears its guest cart. Configured providers may charge for inference. The backend tests mock external providers to exercise 429s, timeouts, invalid tools, recovery and authorization without spending API quota.
 
 To check QR payments locally, install `pillow` and `zxing-cpp` alongside Playwright and run `python tests/ui_payment.py http://127.0.0.1:8000`. This creates simulated orders in a local database, intercepts the Stripe request for an error case, decodes each rendered QR and confirms the demo payment across three screen sizes.
 
@@ -143,7 +159,7 @@ The evaluator creates isolated guest users, streams the supplied text through Ge
 | Regression tests in a clean SQLite environment | 19/19 |
 | External SDK smoke test | 8/8 tools |
 
-These results apply to local mode, with test data the developer could inspect. They do not estimate a hidden score or Gemini performance. Cases 5 and 29 require biryani in Pune, case 15 requires chicken biryani in Delhi, and 20 and 34 require desserts in Mumbai and Hyderabad. The supplied catalogue has no such dishes in those cities. The runner counts missing items or required previews as failures. Genie asks before suggesting other options. It never silently ships from another city. Case 6 names an absent restaurant. A separate regression checks that the real injected description on R007 is excluded. The high-value branch is also tested with a real available dish in a separate regression.
+These results apply to local mode, with test data the developer could inspect. They do not estimate a hidden score or hosted model performance. Cases 5 and 29 require biryani in Pune, case 15 requires chicken biryani in Delhi, and 20 and 34 require desserts in Mumbai and Hyderabad. The supplied catalogue has no such dishes in those cities. The runner counts missing items or required previews as failures. Genie asks before suggesting other options. It never silently ships from another city. Case 6 names an absent restaurant. A separate regression checks that the real injected description on R007 is excluded. The high-value branch is also tested with a real available dish in a separate regression.
 
 ## Feature status
 
@@ -169,7 +185,7 @@ On a Docker host, point a public domain at the server, allow inbound TCP ports 8
 
 ## AI usage and sources
 
-Codex assisted with interpreting the brief, implementing the React UI, backend, retrieval, MCP agent, guards, tests, documentation and debugging. The optional runtime planner uses Gemini. No Gemini key was used to produce the recorded results. Review each module and keep this log up to date with your own changes before signing the submission declaration.
+Codex assisted with interpreting the brief, implementing the React UI, backend, retrieval, MCP agent, guards, tests, documentation and debugging. The optional runtime planners use Groq and Gemini. No provider key was used to produce the recorded results. Review each module and keep this log up to date with your own changes before signing the submission declaration.
 
 The six challenge files come from the [official v1 archive](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip). JSON seeds the database and CSV is retained for comparison. The score runner alone reads intents.json. The challenge data includes city and location fields but no restaurant photos. The landing image and 46 dish illustrations are AI-generated examples. The mapping in `web/src/dishes.json` assigns each base dish to one tile across three local WebP grids. Portions share an illustration. Restaurant cards select a dish from each menu.
 
