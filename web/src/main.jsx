@@ -850,27 +850,67 @@ function App({ resetSession }) {
   );
   function receipt(order) {
     const o = orders.find((v) => v.order_id === order.order_id) || order;
+    const isTransit = o.status === "OUT_FOR_DELIVERY";
+    const isDelivered = o.status === "DELIVERED";
+    const deliveredAt = new Date(
+      Math.min(Date.now(), (o.created + 120) * 1000),
+    ).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     return (
-      <div className="receipt" key={o.order_id}>
-        <strong>
-          <PackageCheck size={18} /> {tidy(o.status)}
-        </strong>
-        <small>
-          #{o.order_id.slice(0, 8)} ·{" "}
-          {new Date(o.created * 1000).toLocaleTimeString()}
-        </small>
+      <div className="receipt" key={o.order_id} data-status={o.status}>
+        <div className="receipt-head">
+          {isTransit ? (
+            <span className="order-badge is-transit">
+              <span className="pulse-dot" aria-hidden="true" />
+              Out for delivery
+            </span>
+          ) : isDelivered ? (
+            <span className="order-badge is-delivered">
+              <Check size={14} strokeWidth={2.5} aria-hidden="true" />
+              Delivered
+            </span>
+          ) : (
+            <strong>
+              <PackageCheck size={18} /> {tidy(o.status)}
+            </strong>
+          )}
+          <small className="receipt-meta">
+            #{o.order_id.slice(0, 8)} ·{" "}
+            {new Date(o.created * 1000).toLocaleTimeString()}
+          </small>
+        </div>
         {o.status !== "CANCELLED" && (
           <div className="order-steps" aria-label="Simulated order progress">
             {[
-              "PLACED",
-              "ACCEPTED",
-              "PREPARING",
-              "OUT_FOR_DELIVERY",
-              "DELIVERED",
-            ].map((stage, index, steps) => (
-              <span key={stage} data-done={index <= steps.indexOf(o.status)} />
-            ))}
+              ["PLACED", "Placed"],
+              ["ACCEPTED", "Accepted"],
+              ["PREPARING", "Preparing"],
+              ["OUT_FOR_DELIVERY", "Out for delivery"],
+              ["DELIVERED", "Delivered"],
+            ].map(([stage, label], index, steps) => {
+              const currentIndex = steps.findIndex(([s]) => s === o.status);
+              return (
+                <div
+                  className="order-step"
+                  key={stage}
+                  data-done={index <= currentIndex}
+                  data-active={stage === o.status}
+                >
+                  <span className="order-step-bar" />
+                  <span className="order-step-label">{label}</span>
+                </div>
+              );
+            })}
           </div>
+        )}
+        {isTransit && (
+          <p className="order-helper is-transit">
+            Rider is on the way to {o.address}
+          </p>
+        )}
+        {isDelivered && (
+          <p className="order-helper is-delivered">
+            Delivered at {deliveredAt} · Order completed. Enjoy your meal!
+          </p>
         )}
         <small>Simulated delivery · Original estimate {o.eta} min</small>
         {o.items.map((i) => (

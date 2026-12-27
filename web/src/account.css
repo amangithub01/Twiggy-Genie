@@ -234,19 +234,116 @@ aside > *,
 .delivery-link small {
   display: block;
 }
-.order-steps {
+.receipt-head {
   display: flex;
-  gap: 4px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.receipt-meta {
+  margin: 0;
+}
+.order-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.order-badge.is-transit {
+  background: var(--tint);
+  color: #c93d14;
+  border: 1px solid #f7c7b4;
+}
+.order-badge.is-delivered {
+  background: #e7f5ec;
+  color: #1f6b3c;
+  border: 1px solid #b8e0c6;
+}
+.pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--red);
+  box-shadow: 0 0 0 0 rgba(233, 81, 38, 0.45);
+  animation: orderPulse 1.6s ease-out infinite;
+}
+@keyframes orderPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(233, 81, 38, 0.5);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(233, 81, 38, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(233, 81, 38, 0);
+  }
+}
+.order-steps {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
   margin: 12px 0 8px;
 }
-.order-steps span {
+.order-step {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.order-step-bar {
+  display: block;
   height: 5px;
-  flex: 1;
+  width: 100%;
   border-radius: 6px;
   background: #eee9df;
 }
-.order-steps [data-done="true"] {
+.order-step[data-done="true"] .order-step-bar {
   background: #328051;
+}
+.receipt[data-status="OUT_FOR_DELIVERY"] .order-step[data-active="true"] .order-step-bar {
+  background: var(--red);
+}
+.order-step-label {
+  font-size: 10px;
+  line-height: 1.2;
+  text-align: center;
+  color: var(--muted);
+  overflow-wrap: break-word;
+}
+.order-step[data-done="true"] .order-step-label {
+  color: #3d3832;
+}
+.order-step[data-active="true"] .order-step-label {
+  color: #282521;
+  font-weight: 700;
+}
+.order-helper {
+  margin: 8px 0 4px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.4;
+}
+.order-helper.is-transit {
+  background: #fff4ef;
+  color: #9b3314;
+  border: 1px solid #f7d3c5;
+}
+.order-helper.is-delivered {
+  background: #eef8f1;
+  color: #1f6b3c;
+  border: 1px solid #c5e6cf;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pulse-dot {
+    animation: none;
+  }
 }
 .voice-pref {
   width: 100%;
