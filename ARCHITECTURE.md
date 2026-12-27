@@ -1,70 +1,137 @@
 # Twiggy Genie architecture
 
-The main design decision is to put the authority to change an order in one transaction. Every client reaches the same commerce functions. Model output can narrow a search or propose a cart edit. Groq can propose a `place_order` call. The controller rejects it unless the user explicitly confirms a valid preview through the approval flow. Models have no database connection or MCP bearer token.
+[README](README.md) · [Live app](https://twiggy-genie-u2ko.onrender.com) · [Request flow](#request-flow) · [Data model](#data-model) · [Key trade-offs](#key-trade-offs) · [Code map](#code-map)
+
+The same Python functions serve the chat agent, external MCP clients and web cart controls. Each path resolves the authenticated owner before it reads or changes a cart. Only the commerce backend can commit an order.
+
+## System diagram
 
 ```mermaid
 flowchart TD
-    A[React browser] -->|Chat and SSE| B[FastAPI and Genie]
-    A -->|JSON cart and profile controls| D[Authenticated REST]
-    B --> E[Local parser and TF-IDF index]
-    B -. planning .-> P[Provider routing]
-    P -->|First| Q[Groq function calling]
-    P -->|Fallback| F[Gemini function calling]
-    P -->|No usable result| E
-    B -->|MCP Python ClientSession| C[Streamable HTTP /mcp]
-    G[External MCP client] -->|Bearer token| C
-    C --> H[Commerce functions and policy checks]
-    D --> H
-    H --> I[(PostgreSQL or SQLite)]
-    I --> J[Status computed from elapsed time]
-    J -->|SSE| A
+    Web["React Web App"] -->|POST /api/chat| Genie["Genie Agent"]
+    Genie -->|Parse| Rules["Local rules and catalogue retrieval"]
+    Genie -->|Optional planning| Groq["Groq tool selection"]
+    Groq -->|Fallback| Gemini["Gemini meal planning"]
+    Gemini -->|Fallback| Rules
+    Groq --> Policy["Python dialogue and approval checks"]
+    Gemini --> Policy
+    Rules --> Policy
+    Policy --> SDK["MCP Python ClientSession"]
+    SDK -->|In-process ASGI| MCP["Streamable HTTP /mcp · 8 tools"]
+    External["External MCP client"] -->|Bearer token| MCP
+    Web -->|Direct controls| REST["Authenticated REST adapters"]
+    MCP --> Commerce["FastAPI commerce functions and guardrails"]
+    REST --> Commerce
+    Commerce <--> Store["Neon Postgres or SQLite"]
+    Store --> Status["Cart and simulated order status"]
+    Status --> SSE["SSE /api/events"]
+    SSE --> Web
 ```
+
+**Two streams serve different purposes.** `POST /api/chat` emits tool events, three-word chunks of the controller's composed text and a final result. `GET /api/events` checks authenticated user state every two seconds and pushes changes to the browser. The order simulator computes status on read.
+
+## Request flow
+
+Consider “Order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I am vegetarian.”
+
+1. **Identify the user.** HTTP middleware resolves the bearer token. Commerce functions get the owner from server context. A tool caller cannot supply a different owner.
+2. **Interpret the request.** Genie extracts vegetarian, peanut exclusion, spice level 4 or higher, ₹300 and 30 minutes. Character bigram and trigram TF-IDF helps match misspelled dish names. Scores below 0.68 are discarded.
+3. **Search the catalogue.** Use the delivery city and the supplied open flag. Filter by diet, allergens, price, cuisine, rating, spice and ETA. Dish-only searches require the query terms in one dish name. Restaurant descriptions never enter tool results or model context.
+4. **Resolve ambiguity.** Genie can ask one clarifying question, show matching choices or act on an explicit add request. An unavailable item leaves the cart unchanged. “Show more” prioritizes unseen dishes. An availability question opens a search.
+5. **Review the cart.** “2” sets the active quantity. “Twice” doubles it. The active line is the sole item or the last successful edit in this login. Genie asks which dish to edit when there is no unique target.
+6. **Collect consent.** A valid preview and explicit confirmation are required. The controller handles approvals directly. A model proposal cannot authorize placement or cancellation.
+7. **Record and track.** The backend commits the approved snapshot once. The browser receives updates, and external clients can call `track_order`.
+
+### Provider routing
+
+| Path | Execution | Failure handling |
+| --- | --- | --- |
+| Local controller | Handles direct commands, approvals, common quantity edits and fully understood meal requests. | Also handles free text when neither planner provides a usable plan. Language coverage is limited. |
+| Groq | Up to four seconds to propose a call using the eight tool schemas. The controller consumes the search hints `action` and `quantity` before MCP execution. | A missing or retired default can trigger one switch from `openai/gpt-oss-20b` to `openai/gpt-oss-120b`. A 429 goes directly to Gemini when configured. |
+| Gemini | Six-second overall deadline. Native `generateContent` uses a single `plan_meal` function. Flash-Lite uses [minimal thinking](https://ai.google.dev/gemini-api/docs/thinking). | The retired 2.5 Flash pin maps to the configured default. Other explicit model IDs take precedence. Supported 2.5 Flash variants use a zero thinking budget. |
+
+- Providers receive the current request and function definitions. Bearer tokens, stored profiles, order history and raw tool results stay on the server. Text a user types may itself contain personal information.
+- Validation and provider fallback happen before a proposed cart edit. A timeout cannot replay a committed edit through another provider.
+- [Health diagnostics](DEPLOY.md#provider-verification-on-render) retain a classified last error across recovery. Per-turn `metrics.mode` and optional `metrics.fallback_from` identify the route used. Health responses omit keys, prompts and raw error bodies.
+
+### Approval and transaction boundaries
+
+| Event | Server behaviour |
+| --- | --- |
+| `preview_order` | Store the owner's current items, total, ETA, expiry and single-use confirmation ID for five minutes. |
+| Cart edit, group contribution or profile change | Invalidate the previous preview. |
+| Confirmation | Check ownership, expiry, current cart and restrictions. A missing, stale or consumed ID fails. |
+| Total above ₹2,000 or the saved budget | Require another approval. The caller must set `confirm_extra` only after receiving it. |
+| Successful placement | In one transaction, record the order, consume the preview, revoke sharing and empty the cart. PostgreSQL locks the owner row. SQLAlchemy version checks guard concurrent user changes. |
+
+**External client responsibility.** The server verifies the ID and flags. An external assistant must display the preview, collect consent and obtain any second approval itself. See the [tool contract](README.md#tool-reference).
+
+### Search preferences and voice
+
+- Profile restrictions apply even to direct MCP calls. Chat filters narrow individual searches. Save persistent restrictions in **Preferences**. The catalogue covers listed allergens only.
+- A range such as “500 to 1000” uses ₹1,000 as the requested ceiling. Recommendations account for quantity and the applicable budget. Changing the chat search budget leaves the stored approval threshold intact.
+- Browser speech recognition fills an editable draft. The timer follows recognition events. Animation requires no second microphone stream. Common food and cart homophones are corrected while ambiguous approval phrases trigger review.
+- Spoken replies use browser synthesis. Recognition may use a browser vendor's service. Microphone access requires a secure context. See [demo instructions](README.md#walkthrough).
+
+### Distance and delivery
+
+The browser requests a pin only after user action and compares it with city centres locally. Saved coordinates override the city centre. The street address is a label without geocoding.
+
+| Calculation | Rule |
+| --- | --- |
+| Distance | Haversine distance from restaurant to pin or city centre. |
+| Item ETA | Preparation minutes plus `ceil(3 × unrounded kilometres)`. The order retains the displayed distance when available. |
+| Cart ETA | Maximum item ETA, assuming parallel preparation and travel. Multiple restaurants in one city are allowed. |
+| Total | Sum of unit price times quantity for each line, in INR. |
+
+| Elapsed time | Stage | Can cancel? |
+| --- | --- | --- |
+| 0 seconds | `PLACED` | Yes |
+| 30 seconds | `ACCEPTED` | Yes |
+| 60 seconds | `PREPARING` | Yes |
+| 90 seconds | `OUT_FOR_DELIVERY` | No |
+| 120 seconds | `DELIVERED` | No |
+
+The accelerated simulation runs independently of the estimated delivery time. There is no live courier feed. Optional weather suggestions use the selected city centre.
+
+## Data Model
+
+[Storage definitions](storage.py) · [Commerce operations](commerce.py) · [Catalogue fields](data/README.md)
+
+| Table | Relationship | Stored state and invariants |
+| --- | --- | --- |
+| `restaurants` | One restaurant to many dishes | Catalogue ID, city and JSON details. The supplied availability flag controls ordering. |
+| `dishes` | Each dish belongs to a restaurant | Catalogue ID, restaurant foreign key and JSON menu attributes. Import checks counts, unique IDs and references. |
+| `users` | One current cart per owner | Profile, account credentials when registered, dish ID to quantity map, preview, group link digest and expiry. The server looks up current prices and eligibility on changes. |
+| `logins` | Many sessions per user | SHA-256 digest of an opaque token, 24-hour expiry and dialogue context including choices, filters and pending approval. |
+| `orders` | Many orders per user | Snapshot of approved lines, prices, address and ETA plus creation time and cancellation state. Lookups use both order ID and owner. Older snapshots retain extra fields in storage. |
+
+**Accounts.** Signup requires a name, city, delivery address, email and password. Argon2 protects passwords. Guests and evaluation users can use profile defaults.
+
+**Group links.** A high-entropy link grants contribution access for one hour. The browser reads the secret from the URL fragment. The server checks both profiles, invalidates the host preview after a contribution and reserves approval for the owner. Replacement, revocation, a profile update or placement disables the link.
+
+## Key Trade-offs
+
+| Decision | Benefit | Limit and next step |
+| --- | --- | --- |
+| One app process with in-process MCP over ASGI | Preserves the protocol without calling the public host from chat. | Network behaviour needs a separate [SDK smoke test](smoke_mcp.py). Keep event streams unbuffered. |
+| JSON catalogue and embedded cart | Simple seed and one owner row to lock for 3,000 menu entries. | Normalize frequently queried fields and add spatial indexes as the catalogue grows. |
+| SQLite locally, Postgres on Render | Easy local startup and persistent hosted accounts. | Use Postgres for concurrent writers. Add migrations before changing a persistent schema. |
+| Provider proposals with Python enforcement | Keeps authorization and data checks consistent across planners. | Local language coverage and browser speech support vary. Test real transcripts and monitor provider failures. |
+| Read-time simulation with SSE | No delivery worker is required for the demo. | Each connection polls state. A change feed would reduce work at higher traffic. |
+| Browser storage for demo sessions | Survives refresh when permitted. | Reduce XSS exposure with hardened cookies and CSRF protection in production. |
+
+For public hosting, restrict hosts and origins, use HTTPS, enforce request-size and rate limits, cap model spending and clean up expired guest data. See [deployment guidance](DEPLOY.md).
 
 ## Code map
 
-| File | Responsibility |
+| Component | Entry points |
 | --- | --- |
-| storage.py | Schema, seed, Argon2 passwords, opaque session tokens |
-| commerce.py | Typed tools, filters, distance, cart, atomic order creation, tracking |
-| main.py | HTTP boundaries, REST adapters, startup, auth, event streams and shared links |
-| retrieval.py | Character bigram and trigram TF-IDF across the distinct base dish names |
-| agent.py | Local interpretation, MCP client, dialogue state and approvals |
-| llm.py | Shared HTTP client, provider deadlines, cooldowns and health |
-| groq_planner.py | Groq OpenAI-compatible tool schemas, selection, validation and token usage |
-| gemini_planner.py | Gemini native function calling, response validation, usage and safe diagnostics |
-| web/src | React components, streamed updates, styling, custom SVG art |
-| tests/test_flow.py | Isolated SQLite regressions |
-| smoke_mcp.py | Network client that exercises the actual Streamable HTTP endpoint |
-| evaluate.py | End-to-end HTTP runner consuming the supplied sample requests |
+| React interface and voice | [Web source](web/src) · [Voice controls](web/src/Voice.js) |
+| API, auth and streams | [FastAPI app](main.py) · [Storage](storage.py) |
+| MCP tools and transaction checks | [Commerce](commerce.py) |
+| Dialogue, retrieval and approvals | [Agent](agent.py) · [Retrieval](retrieval.py) |
+| Provider routing and adapters | [Routing](llm.py) · [Groq](groq_planner.py) · [Gemini](gemini_planner.py) |
+| Verification | [Regression suite](tests) · [MCP smoke test](smoke_mcp.py) · [Evaluation runner](evaluate.py) · [Recorded results](results.json) |
 
-## Data model
-
-- **Restaurant → Dish** uses the catalogue IDs and the restaurant foreign key. The immutable data stays in JSON on each row. The import checks counts, uniqueness and the restaurant references.
-- **User → Login** is one to many. Sessions last 24 hours. The database stores a SHA-256 digest of an opaque random token. Passwords use Argon2. Login context holds the last choices, constraints and pending confirmation. The web demo stores the bearer in local storage. Protect against XSS and move production sessions to hardened cookies with CSRF protection.
-- **Registration** requires email and password plus a profile containing a name, city and delivery address. Login uses email and password. Guest and evaluation profiles retain their default values.
-- **User → Cart** is one current cart embedded in the user row as dish ID to quantity. One row simplifies locking for this catalogue size. The server looks up current prices and dietary flags for every change. Multiple venues in one city are allowed. The displayed estimate is the slowest item assuming parallel preparation and travel. The total is the sum of unit prices times quantities.
-- **User → Order** is one to many. Orders store a snapshot of approved lines, prices, address and ETA. Queries include both user ID and order ID. Cart changes do not alter past orders. The API reads the known cart fields from older snapshots and leaves extra fields and database columns intact.
-- **Group links** are one-hour high-entropy capabilities stored as digests. The URL fragment is read by the browser. Logged-in guests can only contribute eligible items through that link. Both profiles are checked. A contribution invalidates the host preview. Only the owner can confirm the order. Replacing or revoking the link, updating the profile or placing the order disables the old link.
-
-## From “spicy under ₹300” to a simulated order
-
-1. Resolve the bearer token in HTTP middleware. The server supplies the identity to the commerce layer. Requests cannot select another owner.
-2. Parse the utterance into a typed plan. Local mode combines rules with catalogue-name similarity for misspellings. A matching score below 0.68 is discarded. Groq selects a function using schemas from the co-hosted MCP server. Its restaurant search adapter accepts two extra hints (action and quantity) that the controller consumes before MCP execution. Gemini uses the native generateContent API and a single plan_meal function. The provider layer validates proposals before the controller runs tools. A failed inference can switch providers without replaying a cart mutation. Direct model requests to place or cancel an order cannot bypass the explicit dialogue branches. Numeric replies set the active item quantity, and “twice” doubles it. The active dish comes from the most recent successful web or chat edit in this login or the sole remaining cart item. A cart with multiple items and no active dish requires clarification. No model call handles an approval.
-3. Filter open restaurants in the delivery city, then dietary flags, allergens, price, rating, spice and ETA. Exact dish searches match tokens in the same dish name. Restaurant descriptions never enter the model context or tool results. The opening flag in the supplied data is authoritative.
-4. Estimate travel as Haversine kilometres times three minutes per kilometre, rounded up. Add preparation minutes. Use the unrounded distance for ETA and store the displayed distance with each order item. Older orders can omit it. Coordinates override the city centre. The browser requests location only on explicit action and compares the result with public city centres locally. The user saves the coordinate pair with the profile. Street text is a delivery label and has no geocoder.
-5. Ambiguity triggers one question. A specific order can update the cart. Allergy and diet constraints are checked against the stored user profile even for direct tool calls. Preferences mentioned only in a chat turn are search filters. Record permanent restrictions in Preferences. The data describes listed allergens only and cannot establish real kitchen safety.
-6. A preview snapshots the cart, total and ETA with a server-generated ID valid for five minutes. The ID lives on the owner row. Any cart or profile change invalidates it. After a clear affirmative response, Genie checks whether another confirmation is required. High-value orders above ₹2,000 and totals above the profile budget require an extra flag at the tool boundary. External clients are responsible for obtaining explicit consent before presenting a valid ID and asserting the extra flag.
-7. In one database transaction the server locks the owner row on PostgreSQL, rechecks the snapshot and restrictions, records the order, consumes the preview, revokes sharing and clears the cart. SQLAlchemy version checks guard concurrent user updates. Retrying the same confirmation fails. SQLite is for local testing.
-8. Status advances every 30 seconds through PLACED, ACCEPTED, PREPARING, OUT_FOR_DELIVERY and DELIVERED. Cancellation is allowed through PREPARING. The server computes state on read and pushes changes through an authenticated SSE stream every two seconds. The simulated clock is accelerated relative to the quoted ETA.
-
-## Voice input and playback
-
-Browser speech recognition writes to the editable draft. The timer follows recognition start and end events. The animation indicates listening without requesting a second microphone stream. Sending and order approval remain explicit user actions. Browsers require a secure context for microphone access. An optional Caddy reverse proxy terminates HTTPS and forwards the web, API, event stream and MCP traffic on one origin.
-
-## Trade-offs and next work
-
-A single process serves the compiled client and API. The agent uses the MCP SDK over in-process ASGI HTTP. This avoids a self-network dependency and preserves the protocol. A separate network smoke test covers external connectivity. The catalogue scan is small here. At higher load, normalize menu attributes, index spatial data and replace polling with a change feed.
-
-The web assistant streams tool events and chunks of the composed response. Free-text turns try Groq, Gemini and local interpretation in order, skipping unavailable providers. The deterministic controller composes the final text. Local mode has limited language coverage. Browser speech recognition may use a browser vendor's service. Weather requests use only the selected city's coordinates.
-
-For exposed hosting use HTTPS, restricted allowed hosts, request-size and rate limits, model spend limits and guest-data cleanup. Add database migrations before changing the schema of a persistent deployment. Orders and deliveries are simulated.
+[Back to README](README.md) · [Reproduce the tests](README.md#reproduce-the-baseline)

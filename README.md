@@ -1,18 +1,181 @@
 # Twiggy Genie
 
-Order simulated food in a web conversation or through a Streamable HTTP MCP client. The project uses the India AI Open v1 catalogue of 120 restaurants and 3,000 dishes in six cities. Guest mode works without an account or API key.
+Order simulated meals by chat, voice or any compatible MCP client across **120 restaurants, 3,000 menu entries and six Indian cities**.
+
+[![Live Demo on Render](https://img.shields.io/badge/Live_Demo-Render-087F5B?logo=render)](https://twiggy-genie-u2ko.onrender.com)
+[![119/119 Tests](https://img.shields.io/badge/Tests-119%2F119-16803D)](#recorded-results)
+[![35/40 Eval and 0 Violations](https://img.shields.io/badge/Eval-35%2F40_%C2%B7_0_violations-2563EB)](#recorded-results)
+[![8 MCP Tools](https://img.shields.io/badge/MCP-8_tools-7048E8)](#tool-reference)
+
+**[Open the live app](https://twiggy-genie-u2ko.onrender.com)** · [Chat with Genie](https://twiggy-genie-u2ko.onrender.com/#chat) · [Architecture](ARCHITECTURE.md) · [Build plan](PLAN.md) · [Results](results.json) · [Environment template](.env.example)
 
 ![Desktop interface](docs/desktop.png)
 
-[Architecture and data model](ARCHITECTURE.md) · [Build plan and walkthrough](PLAN.md) · [Measured evaluation](results.json) · [Mobile screenshot](docs/mobile.png)
+[Mobile screenshot](docs/mobile.png) · [Deployment guide](DEPLOY.md) · [Download source](https://github.com/amangithub01/Twiggy-Genie/archive/refs/heads/main.zip)
 
-[Download the current source](https://github.com/amangithub01/Twiggy-Genie/archive/refs/heads/main.zip)
+## Table of Contents
 
-## Run Twiggy Genie
+1. [Architecture Overview](#architecture-overview)
+2. [Try the Live Demo & Test Logins](#try-the-live-demo--test-logins)
+3. [Feature Status](#feature-status)
+4. [MCP Server & Tool Contract](#mcp-server--tool-contract)
+5. [Local Setup & Running](#local-setup--running)
+6. [Environment Variables](#environment-variables)
+7. [Evaluation & Reproducible Tests](#evaluation--reproducible-tests)
+8. [AI Usage Log & Sources](#ai-usage-log--sources)
 
-Extract the source archive and open a terminal in the project directory. Run `docker build -t twiggy .` then `docker run --rm -p 8000:8000 twiggy` to build and run the complete app. Without a persistent database, this container stores data only for its lifetime.
+## Architecture Overview
 
-For a local source build, install Python 3.12 and Node.js 24. Run the commands below in a Python virtual environment. Rebuild the frontend after changing its source.
+Genie and external assistants share eight authenticated tools. Python checks the user's profile, cart and approval before the backend records an order.
+
+```mermaid
+flowchart TD
+    Web["React Web App"] -->|POST /api/chat| Agent["Genie Agent"]
+    Agent -->|Free text| Groq["Groq"]
+    Groq -->|Fallback| Gemini["Gemini"]
+    Gemini -->|Fallback| Local["Local rules"]
+    Agent -->|Direct commands| Local
+    Groq --> Guard["Python guardrails"]
+    Gemini --> Guard
+    Local --> Guard
+    Guard --> MCP["Streamable HTTP /mcp · 8 tools"]
+    Client["External MCP client"] -->|Bearer token| MCP
+    MCP --> API["FastAPI commerce backend"]
+    Web -->|Cart controls| API
+    API <--> DB["Neon Postgres or SQLite"]
+    API --> Events["SSE /api/events"]
+    Events --> Web
+```
+
+[Follow one request](ARCHITECTURE.md#request-flow) · [Data model](ARCHITECTURE.md#data-model) · [Key trade-offs](ARCHITECTURE.md#key-trade-offs)
+
+## Try the Live Demo & Test Logins
+
+**[Launch Twiggy Genie on Render](https://twiggy-genie-u2ko.onrender.com)**
+
+| Access | How to start |
+| --- | --- |
+| Guest | Open a fresh browser profile for an isolated cart. No signup or API key required. |
+| Shared demo | Choose **Log in** with `round2-demo@twiggy.example` and `TryGenie-27-Demo`. |
+| Personal account | Choose **Log in → Create account**. Enter name, email, password, city and delivery address. Guest orders stay in the original session. |
+
+> The shared account exposes its profile and orders to other visitors. Use fictional details and leave GPS off. A fresh local database has no shared login.
+
+### Walkthrough
+
+1. Open **Preferences** as a guest. Choose Bengaluru, vegetarian, peanut allergy and a ₹500 budget.
+2. In [Genie chat](https://twiggy-genie-u2ko.onrender.com/#chat), ask “Order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I am vegetarian.” Expand the tool trace.
+3. Say “make it two”. Check the new quantity, total and ETA. Say “yes” to approve the preview. Confirm again if prompted.
+4. Open **My orders** or ask “track order”. Try “cancel last order” before dispatch.
+5. Start a **New chat** and ask “show the desert menu”, then “what other things are there?” New chat resets the dialogue and keeps the cart.
+
+<details>
+<summary>Explore Discover, voice, location and group ordering</summary>
+
+- **Discover** shows up to six featured dishes from open restaurants. Use thumbnails, arrow keys or a swipe. Select the restaurant name, rating, details or **Add to cart** to save a serving. Select again to see the cart. **Add one** increases quantity.
+- **View menu** opens the restaurant. **Overview** and **Diet & allergens** leave the cart unchanged. **Like** and **Skip** affect Top picks until you leave or change the profile. Escape closes dialogs. Narrow screens use bottom navigation and reduced motion skips transitions.
+- **Voice** works best in a supported browser on HTTPS or [localhost](http://127.0.0.1:8000). Allow microphone access, dictate, stop, review the editable draft and send. Animated bars indicate listening. The browser may send audio to its speech service. Enable spoken replies for typed messages or use the speaker beside a reply.
+- **Location** uses one permission-based GPS reading. Check the nearest supported city within 60 km and save the pin. Use **Update GPS** or **Remove pin** to change it. Otherwise choose the city manually. The street address is a label. [How ETA works](ARCHITECTURE.md#distance-and-delivery)
+- **Group orders** use a private link. Open it in another browser profile, select the host city and use **Group add**. Only the host can confirm.
+
+</details>
+
+## Feature Status
+
+| India AI Open requirement | Status | Behaviour and limits |
+| --- | --- | --- |
+| M1 · Auth and profiles | Implemented | Argon2 passwords, 24-hour sessions, per-user carts and orders, address, diet, allergens and budget. |
+| M2 · Commerce API | Implemented | Filter open restaurants by cuisine, diet, price, rating, spice and ETA. Browse menus, edit quantities, track and cancel simulated orders. |
+| M3 · MCP server | Verified | [Eight typed tools](#tool-reference) over Streamable HTTP with bearer auth. No OAuth discovery. |
+| M4 · Genie agent | Implemented | Multi-turn edits and swaps, clarification, preview and explicit approval. Ambiguous speech such as “place disorder” requests review. |
+| M5 · Guardrails | Implemented | Python enforces profile restrictions and approval rules. Restaurant descriptions stay outside model context. Listed allergens cannot establish kitchen safety. |
+| M6 · Evaluation | Measured | [40 sample intents](#recorded-results), five catalogue misses and zero detected constraint violations. |
+| G1 · Streaming | Implemented | Tool events and chunks of the composed reply appear in chat. |
+| G2 · Preference memory | Limited | “My usual” recalls the latest non-cancelled order for review. |
+| G3 · Order updates | Implemented | Authenticated SSE pushes changes. The simulator advances every 30 seconds. |
+| Bonus · Voice in/out | Browser-dependent | Microphone input manually verified. Dictated messages get spoken replies when supported. |
+| Bonus · Hinglish | Partial | Try “bhai 300 ke andar kuch spicy veg khana order kar do peanuts nahi”. Richer phrasing depends on the planner. |
+| Bonus · Group orders | Implemented | One-hour links, eligibility checks for both profiles and host-only confirmation. |
+| Bonus · Time and weather | Implemented | India-time suggestions and optional city-level weather. Lookup failure falls back to time of day. |
+
+**Service area** · Bengaluru, Chennai, Delhi, Hyderabad, Mumbai and Pune. Switch the delivery profile to search another city.
+
+**What happens on a miss?** Genie explains the unavailable item and leaves the cart unchanged. Ask for alternatives to broaden the search. “Show more” prioritizes unseen dishes. An explicit non-veg request narrows a mixed profile. Egg has a separate label. The catalogue lacks verified vegan data, so Genie declines vegan requests.
+
+## MCP Server & Tool Contract
+
+### Get a test token
+
+Each `POST /api/eval/token` creates a fresh user. Supported diets are `veg`, `eggetarian`, `nonveg` and `jain`.
+
+```sh
+curl -fsS https://twiggy-genie-u2ko.onrender.com/api/eval/token \
+  -H 'Content-Type: application/json' \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+```
+
+Copy the value from `{"token":"..."}` into MCP Inspector or another client. Keep the token private. It expires after 24 hours.
+
+| Client setting | Value |
+| --- | --- |
+| Transport | Streamable HTTP |
+| Remote endpoint | `https://twiggy-genie-u2ko.onrender.com/mcp` |
+| Header | `Authorization: Bearer <token>` |
+
+<details>
+<summary>Connect to a local server</summary>
+
+```sh
+curl -X POST http://127.0.0.1:8000/api/eval/token \
+  -H 'Content-Type: application/json' \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+```
+
+Use the returned token with `http://127.0.0.1:8000/mcp`. See the [local REST schema](http://127.0.0.1:8000/docs).
+
+</details>
+
+### Tool reference
+
+| Tool | Example arguments | Result or rule |
+| --- | --- | --- |
+| `search_restaurants` | `{"max_price":300,"min_spice":4,"max_eta":30}` | Matching open restaurants and eligible dishes. Prices are INR per serving. |
+| `get_menu` | `{"restaurant_id":"R001"}` | Full menu with labels. Eligibility is checked again on add. |
+| `add_to_cart` | `{"dish_id":"D0001","quantity":1}` | Modes include `add`, `set`, `remove` and `clear`. Use `replace_dish_id` for swaps. |
+| `view_cart` | `{}` | Current cart and total. |
+| `preview_order` | `{}` | Five-minute, single-use `confirmation_id` and order summary. |
+| `place_order` | `{"confirmation_id":"<from preview>"}` | Requires a valid preview. Obtain approval first. |
+| `track_order` | `{"order_id":"<from place_order>"}` | Current simulated stage. |
+| `cancel_order` | `{"order_id":"<from place_order>"}` | Allowed through `PREPARING`. |
+
+External clients must show the preview and collect consent. Above ₹2,000 or the saved budget, collect a second approval before sending `confirm_extra: true`. A changed cart or expired preview requires another review.
+
+The REST equivalent is `POST /api/<tool_name>` with JSON, including `{}` for parameterless calls. Chat uses `POST /api/chat` and updates use `GET /api/events`.
+
+```sh
+python smoke_mcp.py https://twiggy-genie-u2ko.onrender.com
+```
+
+The [SDK smoke test](smoke_mcp.py) validates schemas and results, isolates two users, places a simulated order and cancels it. Append `--expiry` to wait five minutes and check expiry rejection instead.
+
+## Local Setup & Running
+
+Run commands from the repository root. Choose one startup method. [Open the app](http://127.0.0.1:8000) and check [local health](http://127.0.0.1:8000/api/health).
+
+### Docker
+
+```sh
+docker build -t twiggy .
+docker run --rm -p 8000:8000 twiggy
+```
+
+The [Dockerfile](Dockerfile) builds the frontend and serves it with FastAPI. The container's default SQLite data disappears when the container is removed.
+
+### Python 3.12 and Node.js 24
+
+Use [start-windows.bat](start-windows.bat) on Windows or [./start.sh](start.sh) on Linux or macOS. Both prepare `.venv` and build the frontend when `web/dist/index.html` is missing.
+
+For a manual build, activate a Python 3.12 virtual environment and run the following commands. Repeat the frontend build after changing its source.
 
 ```sh
 python -m pip install -r requirements.txt
@@ -23,118 +186,83 @@ cd ..
 python -m uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
-### Try the demo
+<details>
+<summary>Hosting, Caddy, reverse proxies and embedded previews</summary>
 
-Open [Twiggy Genie on Render](https://twiggy-genie-u2ko.onrender.com/) and choose **Log in**. The public demo account uses email `round2-demo@twiggy.example` and password `TryGenie-27-Demo`. This is an ordinary shared test account. Anyone can see its profile and orders. Only enter fictional details, leave GPS off and use a fresh guest or your own account for an isolated cart. A local database starts empty, so use **Create account** there.
+- Follow [Render with Vercel or AWS Amplify](DEPLOY.md) for separate hosting. Use one demo worker, persistent PostgreSQL, HTTPS, long-lived responses and unbuffered event streams. Set rate and spend limits. The challenge asks for an incognito check and availability through 31 January.
+- On a Docker host, point a domain at the server and allow TCP 80 and 443. Set `SITE_DOMAIN` and `DATABASE_URL` in `.env`. Run `docker compose up -d --build`. [Compose](compose.yaml) supplies the allowed host and [Caddy](Caddyfile) manages HTTPS. Managed HTTPS hosts can use the Dockerfile directly.
+- For a 400 invalid host response, forward the original Host header or add the verified proxy hostname to `ALLOWED_HOSTS`. Allow the exact HTTPS preview origin if needed. Restart and test both `/` and `/api/health`. Keep host validation enabled.
+- When storage is blocked in an embedded preview, login and voice settings live in memory. Reloading starts a new guest session.
 
-Start at `/` to explore up to six featured dishes from open restaurants in your city. The carousel respects the profile diet, listed allergens and per-item budget. Select a thumbnail, use arrow keys within the carousel, or swipe across the plate. Scrolling goes directly to the menu. Reduced-motion mode skips plate and navigation animations. The expandable navigation moves to the bottom of narrow screens. Use Escape to close a dialog and return to the control that opened it. If the cart changes or a five-minute preview expires, review the cart again before confirming.
+</details>
 
-Select the featured restaurant name, rating, dish details or **Add to cart** to save one serving. The card then shows the saved quantity. Select it again to view the cart or use **Add one** beside the dish to increase the quantity. The same session keeps the cart across refreshes. **Review order** shows the items, total and estimated delivery time. Only confirmed orders appear in **My orders**.
+## Environment Variables
 
-**View menu** opens the featured restaurant. **Overview** and **Diet & allergens** switch between details without changing the cart. **Like** moves an item up in Top picks and **Skip** moves it down. This feedback lasts until you leave the page or change your profile.
+Copy [.env.example](.env.example) to `.env` only for overrides. Restart after changes. Keep keys on the backend and exclude `.env` from Git. Both model keys are optional.
 
-The region selector changes the delivery city. Open a menu to choose a portion and add it to the cart. Select **Ask Genie** or visit `/#chat` for the conversation and tool trace.
-
-1. A new browser opens as a fresh guest. No shared credentials are required. In Genie chat select **Create account** in the sidebar or mobile menu. On Discover, select **Log in** and then **Create account**. Enter your name, email, password, city and delivery address. Use your email and password for subsequent logins. Guest orders stay in their original session.
-2. Open Preferences. Select Bengaluru, vegetarian, peanut allergy and ₹500 budget. Save. Coordinates are optional.
-3. Ask “Order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I am vegetarian”. Expand the tool calls. Ask “make it two”. The total should rise above budget. Say “yes” twice to authorize the simulated order. Try “track order” and then “cancel last order” before dispatch.
-4. Start a new chat and try “something nice” or “make it two” with an empty cart. Try “bhai 300 ke andar kuch spicy veg khana order kar do peanuts nahi”. New chat resets the dialogue, keeping any existing cart.
-5. Open another browser profile for an independent cart. A group host can copy a private link. Friends open that link, select the same city, browse restaurants and use the Group add button. Only the host can confirm the group order.
-
-### Built-in authentication
-
-Twiggy handles sign-up and login in FastAPI using Argon2 password hashes and 24-hour sessions. Set `DATABASE_URL` on your backend to persist accounts and orders in PostgreSQL. Guest access and the evaluator endpoint remain separate from registered accounts.
-
-### Delivery location and estimates
-
-Open **Preferences** or select the city above the chat. On HTTPS or localhost, **Use my location** requests a single browser location. Twiggy matches the nearest supported city within 60 km. Check the city, enter your street address, then save. To change or clear a saved pin, select **Update GPS** or **Remove pin** and save again. If permission is denied or you are outside the supported area, select a city and enter the address manually.
-
-Distances are straight-line estimates from each restaurant to the pin, or to the city centre if no pin is saved. The street address is a label and is not geocoded. Delivery time includes preparation plus three minutes per kilometre. **My orders** shows simulated progress and preserves the distance at order confirmation. There is no live courier feed.
-
-### Modes and secrets
-
-Copy `.env.example` to `.env` only when changing settings. Never commit the resulting file. Restart after changes.
-
-| Setting | Behaviour |
+| Variable | Default or purpose |
 | --- | --- |
-| DATABASE_URL | Blank uses SQLite. For hosting use a PostgreSQL URL such as `postgresql://USER:PASSWORD@HOST/DB?sslmode=require`. |
-| ALLOWED_HOSTS | Comma-separated public hostnames without scheme, path or port. localhost and 127.0.0.1 work by default. |
-| ALLOWED_ORIGINS | Exact extra browser origins, if needed. Prefer a same-origin web client and an external SDK client. |
-| GROQ_API_KEY | Optional server secret for the preferred OpenAI-compatible planner at `https://api.groq.com/openai/v1`. |
-| GROQ_MODEL | Defaults to `openai/gpt-oss-20b`. A missing or retired default may switch once to `openai/gpt-oss-120b`. A 429 skips directly to Gemini. |
-| GEMINI_API_KEY | Optional Google Developer API key. Used when Groq is absent or unavailable. |
-| GEMINI_MODEL | Defaults to `gemini-3.5-flash-lite`. The retired 2.5 Flash pin on Render migrates to this default. Other explicit model IDs take precedence. |
-| GROQ_INPUT_USD_PER_MILLION and GROQ_OUTPUT_USD_PER_MILLION | Optional Groq unit prices. Leave blank if unknown. |
-| INPUT_USD_PER_MILLION and OUTPUT_USD_PER_MILLION | Optional Gemini unit prices. Unpriced generations and automatic model switches report a null cost. |
+| `DATABASE_URL` | Blank selects local SQLite. For Neon use a PostgreSQL URL such as `postgresql://USER:PASSWORD@HOST/DB?sslmode=require`. |
+| `ALLOWED_HOSTS` | Comma-separated public hostnames without scheme, port or path. Loopback hosts work by default. |
+| `ALLOWED_ORIGINS` | Optional exact extra browser origins for a separate frontend. |
+| `GROQ_API_KEY` | Optional credential for `https://api.groq.com/openai/v1`. |
+| `GROQ_MODEL` | `openai/gpt-oss-20b` |
+| `GROQ_INPUT_USD_PER_MILLION` | Optional Groq input price. |
+| `GROQ_OUTPUT_USD_PER_MILLION` | Optional Groq output price. |
+| `GEMINI_API_KEY` | Optional Google Developer API key. |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` |
+| `INPUT_USD_PER_MILLION` | Optional Gemini input price. |
+| `OUTPUT_USD_PER_MILLION` | Optional Gemini output price. |
+| `SITE_DOMAIN` | Optional hostname for Caddy. Required by the supplied Compose setup. |
+| `VITE_API_URL` | Static frontend build only. Example `https://your-service.onrender.com`. Never include secrets. |
+| `PORT` | Hosting port. The container defaults to `8000`. |
+| `RENDER_EXTERNAL_HOSTNAME` | Render-provided service hostname. |
+| `CHROMIUM_PATH` | Optional browser test executable override, e.g. `/usr/bin/chromium`. |
+| `RENDER_GIT_COMMIT` | Render commit SHA used for the health response's revision prefix. |
 
-### How chat and voice choose a provider
+[Live health](https://twiggy-genie-u2ko.onrender.com/api/health) reports `preferred_provider`, `active_provider`, `active_model` and a classified `last_error`. The active provider can be null before inference. Check [Render diagnostics](DEPLOY.md#provider-verification-on-render) and [provider routing](ARCHITECTURE.md#provider-routing).
 
-Set keys in the backend environment and redeploy. You can omit both model variables. Never put a key in a Vite variable, browser bundle or Git commit. Typed messages and reviewed voice transcripts use the same `/api/chat` stream. Free-text requests can go to Groq and, on failure, Google. The planner receives the current text and tool definitions. The MCP bearer token, profile, previous orders and raw tool results stay on the server.
+## Evaluation & Reproducible Tests
 
-1. Groq gets up to four seconds to propose one tool call. Its adapter uses the eight registered MCP schemas and validates arguments. The controller resolves IDs, applies restrictions and runs the required sequence through the authenticated MCP client.
-2. A rate limit, timeout, API error or unusable tool response triggers Gemini when configured. Gemini has a six-second overall deadline. Flash-Lite uses [MINIMAL thinking](https://ai.google.dev/gemini-api/docs/thinking), the lowest supported setting. Models in the 2.5 Flash family use a zero thinking budget.
-3. If no provider succeeds, local rules and catalogue matching continue the conversation. Numeric edits, approvals, cancellations and other direct commands normally skip inference. Provider fallback happens before any proposed cart mutation. A confirmation still requires a live preview and explicit consent.
+### Recorded results
 
-Render exposes the deployed commit prefix as `revision` when available. Check `/api/health` for `preferred_provider`, `active_provider`, `active_model` and `last_error`. The active provider is null before a configured planner runs. The last error is a classified diagnostic retained across recovery. No prompt, key or raw error body is returned. Each response also carries its own `metrics.mode` and, when applicable, `metrics.fallback_from`. See [Render diagnostics](DEPLOY.md#provider-verification-on-render).
+Recorded at [70f8a79](https://github.com/amangithub01/Twiggy-Genie/commit/70f8a795a1ddb6c9115df87b5d0800cfc2e81247) using SQLite, loopback HTTP and no model keys. [Inspect the per-intent results](results.json).
 
-### Voice on desktop and mobile
+| Check | Result |
+| --- | ---: |
+| Python regression suite | **119/119** |
+| MCP tools verified through the SDK | **8/8** |
+| End-to-end task success | **35/40 · 87.5%** |
+| Detected constraint violations | **0** |
+| Mean tool calls per task | 2.23 |
+| Mean local task latency | 292 ms |
+| Model API cost for the local run | USD 0 |
 
-1. Open the app directly in Chrome. On the computer running the server use [the loopback address](http://127.0.0.1:8000). On a phone or remote computer use a valid HTTPS site. A plain HTTP network address can block microphone access.
-2. Allow the microphone in the browser’s site controls and the device’s privacy settings. Reload after changing permissions. Tap the microphone, dictate a request, stop and review it before sending.
-3. Genie reads replies to voice messages aloud. For typed messages, turn on spoken replies in chat or tap the speaker on one reply. Speech recognition availability varies by browser and may require internet access. The browser may send audio to its speech service. Keyboard dictation also works in the text field.
+Latency includes follow-ups and excludes token creation. Regression tests ran on the same machine. Hosted latency and hidden evaluation scores may differ.
 
-### Voice and menu requests
+### Five unmatched requests
 
-Speech recognition produces an editable draft. Genie corrects common food and cart confusions such as “desert menu” and “to my card”. Try “show the dessert menu”, then “what other things are there?” to browse the same category. Availability questions leave the cart unchanged. “Spicy Indian foods” searches North and South Indian restaurants with the spice filter.
+The [evaluator](evaluate.py) checks the returned items against the catalogue. A safe refusal still counts as a miss when the [intent](data/intents.json) requires a match.
 
-“Increase my budget to 2000” changes the recommendation budget for the conversation. The saved profile and order approval checks stay in effect. Ambiguous speech such as “place disorder” opens a review. Only an explicit confirmation of a valid preview can place an order.
+| ID | City | Exact request | Catalogue gap |
+| --- | --- | --- | --- |
+| 5 | Pune | order 10 paneer biryanis for the office | No paneer biryani to preview. |
+| 15 | Delhi | chicken biryani for two | No chicken biryani. |
+| 20 | Mumbai | a dessert under 150 | No Desserts restaurant. |
+| 29 | Pune | chicken biryani for two | No chicken biryani. |
+| 34 | Hyderabad | a dessert under 150 | No Desserts restaurant. |
 
-### Simulated orders
+The dessert cases retained the price cap and tree nut exclusion. Separate [regressions](tests/test_flow.py) exercise high-value approval with an available dish and exclude injected text from R007. Intent 6 names an absent restaurant.
 
-Confirming a valid preview creates the order immediately. Follow its progress in **My orders** or call `track_order` with the order ID. The simulator advances every 30 seconds from `PLACED` through `ACCEPTED`, `PREPARING`, `OUT_FOR_DELIVERY` and `DELIVERED`. You can cancel through `PREPARING`.
+### Reproduce the baseline
 
-### MCP connection
-
-For the live service, request a new guest with the following command.
+Activate the virtual environment with `. .venv/bin/activate` or `.venv\Scripts\activate.bat` in Windows Command Prompt. After building the UI, start the server with a fresh SQLite file in one POSIX terminal.
 
 ```sh
-curl -fsS https://twiggy-genie-u2ko.onrender.com/api/eval/token \
-  -H 'Content-Type: application/json' \
-  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+GROQ_API_KEY='' GEMINI_API_KEY='' DATABASE_URL=sqlite:///audit.db python -m uvicorn main:app --port 8000
 ```
 
-Copy only the value of `token` from the JSON response. Choose Streamable HTTP in MCP Inspector, enter `https://twiggy-genie-u2ko.onrender.com/mcp`, add the header `Authorization: Bearer <token>` with that value, connect and list tools. Keep the token private. It expires after 24 hours. The public demo password is separate from this token.
-
-To verify the live contract with the official Python SDK, run `python smoke_mcp.py https://twiggy-genie-u2ko.onrender.com`. It checks two isolated profiles, validates schemas and tool results, places one simulated order and cancels it. Append `--expiry` to wait five minutes and verify rejection of the expired ID instead.
-
-#### Local connection
-
-The endpoint is `/mcp` with Streamable HTTP. A test user token is issued by `POST /api/eval/token`. Every call creates a fresh profile. Valid diets are veg, eggetarian, nonveg and jain. See [the local API docs](http://127.0.0.1:8000/docs) for JSON requests.
-
-```sh
-curl -X POST http://127.0.0.1:8000/api/eval/token \
-  -H 'Content-Type: application/json' \
-  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
-```
-
-Copy the returned token into your client's `Authorization: Bearer <token>` header and connect to `http://127.0.0.1:8000/mcp`. Use HTTPS for a remote host. The included smoke test does this automatically using the official Python SDK. An external client must forward the authorization header. The demo does not implement OAuth discovery.
-
-| MCP tool | Example arguments |
-| --- | --- |
-| search_restaurants | `{"max_price":300,"min_spice":4,"max_eta":30}` |
-| get_menu | `{"restaurant_id":"R001"}` |
-| add_to_cart | `{"dish_id":"D0001","quantity":1}`. Optional mode add, set, remove or clear. Optional replace_dish_id for swaps. |
-| view_cart | `{}` |
-| preview_order | `{}` returns a five-minute single-use confirmation_id |
-| place_order | `{"confirmation_id":"<from preview>"}` only after explicit approval. Set confirm_extra true only after a second approval if flagged. |
-| track_order | `{"order_id":"<from place_order>"}` |
-| cancel_order | `{"order_id":"<from place_order>"}` |
-
-Each function is also available at `POST /api/<tool_name>`. For parameterless calls send an empty JSON object. Prices use INR. Chat uses `POST /api/chat` and streams events. The live cart and status feed uses `GET /api/events`.
-
-## Reproduce the tests
-
-Activate the virtual environment first. Use `.venv\\Scripts\\activate.bat` in Windows Command Prompt or `. .venv/bin/activate` on Linux. Leave the app running in another terminal for the last two commands.
+Run in a second activated terminal. The last command overwrites `results.json`.
 
 ```sh
 python -m pytest -q
@@ -142,7 +270,12 @@ python smoke_mcp.py http://127.0.0.1:8000
 python evaluate.py --url http://127.0.0.1:8000 --output results.json
 ```
 
-For an optional browser check, run these commands with the local server running and at least two featured dishes available in the guest city. It resizes the page across nine widths and checks keyboard focus, registration fields, GPS pin selection and removal, featured dish selection, cart persistence across a reload, quantity changes, preview expiry and declining an order. The check uses a fresh guest and never confirms a simulated order.
+The evaluator creates isolated guests, submits messages, inspects carts and orders, and sends required confirmations. It writes results before exiting with code `1` if any task misses. The recorded five misses produce this exit code.
+
+<details>
+<summary>Playwright checks and a separate hosted run</summary>
+
+With the local server running and at least two featured dishes in the guest city, run the browser checks.
 
 ```sh
 python -m pip install playwright
@@ -151,90 +284,51 @@ python tests/ui_smoke.py http://127.0.0.1:8000
 python tests/ui_voice.py http://127.0.0.1:8000
 ```
 
-The voice test checks permission denial, the timer and the stop button. It injects recognition results into Chromium and sends them through the normal composer, chat, and MCP routes. It declines the preview and clears its guest cart. Configured providers may charge for inference. The backend tests mock external providers to exercise 429s, timeouts, invalid tools, recovery and authorization without spending API quota.
-
-The evaluator creates isolated guest users, streams the supplied text through Genie, inspects the cart and orders, and sends affirmative turns for required order confirmations. It compares structured outcomes against the expected constraints. It exits with code 1 after writing results when any task fails. Evaluation creates simulated orders and can incur provider charges when Groq or Gemini is enabled.
-
-### Recorded results
-
-To reproduce the offline baseline, start the API against a new SQLite file with blank provider keys. In a new terminal run the evaluator command above. Environment variables override a local `.env` file.
+- [UI smoke test](tests/ui_smoke.py) covers nine widths, keyboard focus, signup, GPS, featured dishes, cart persistence, quantity, expiry and decline.
+- [Voice test](tests/ui_voice.py) simulates recognition, permission denial, the timer and stop control. It sends transcripts through the actual chat and MCP routes, declines the preview and clears the guest cart.
+- Backend provider tests mock rate limits, timeouts, invalid tools and recovery. Browser and hosted runs can consume configured provider quota and create simulated orders.
 
 ```sh
-GROQ_API_KEY='' GEMINI_API_KEY='' DATABASE_URL=sqlite:///audit.db python -m uvicorn main:app --port 8000
+python evaluate.py --url https://twiggy-genie-u2ko.onrender.com --output live-results.json
 ```
 
-Use `python evaluate.py --url https://twiggy-genie-u2ko.onrender.com --output live-results.json` for a separate hosted run. Model usage with no configured prices is reported as `null` (unknown). The recorded run shared the machine with regression tests. Timing varies by host and load.
+Unknown prices and automatic model changes can produce `null` cost. Leave unknown prices blank.
 
-| Local controller with SQLite, loopback HTTP | Measured |
-| --- | ---: |
-| End-to-end tasks passed | 35/40 (87.5%) |
-| Detected constraint violations | 0 |
-| Mean MCP tool calls per task | 2.23 |
-| Mean task time including follow-up turns, excluding token creation | 292 ms |
-| Model API cost for the full local run | USD 0 |
-| Regression tests in a clean SQLite environment | 119/119 |
-| External SDK smoke test | 8/8 tools |
+</details>
 
-These results apply to local mode, with test data the developer could inspect. They do not estimate a hidden score or hosted model performance. All five misses returned no eligible match. These are the exact prompts from [the supplied intents](data/intents.json).
+## AI Usage Log & Sources
 
-| ID | City | User request | Why it failed |
-| --- | --- | --- | --- |
-| 5 | Pune | order 10 paneer biryanis for the office | No paneer biryani. No preview could exercise the second approval above ₹2,000. |
-| 15 | Delhi | chicken biryani for two | No chicken biryani to preview for two. |
-| 20 | Mumbai | a dessert under 150 | No Desserts restaurant in this city. The tree nut exclusion and price cap stayed in force. |
-| 29 | Pune | chicken biryani for two | No chicken biryani to preview for two. |
-| 34 | Hyderabad | a dessert under 150 | No Desserts restaurant in this city. The tree nut exclusion and price cap stayed in force. |
+| Stage | Codex assistance | Verification |
+| --- | --- | --- |
+| Initial build | Translated the brief into FastAPI, data models, MCP tools and React. | Catalogue checks, isolated API tests and an external MCP client. |
+| Chat and interface | Implemented provider routing, responsive controls and browser voice features using supplied references. | Mocked provider failures, browser checks and manual microphone testing. |
+| Hosted debugging | Investigated named venues, diet-constrained dinners and dessert filtering in early 31/40 and 34/40 runs. | Added direct parsing and regression cases while preserving the supplied catalogue. |
+| Search safety | Refined meal ranking, location checks, non-veg filtering and budget handling. | Checked all six cities and tightened scoring so unrelated substitutes cannot satisfy a request. |
+| Phone transcripts | Reproduced dessert, budget, cart duplication and confirmation errors. | [Phone regressions](tests/test_phone.py) and simulated browser dictation. |
+| Documentation | Reorganized the README and architecture guide. | Checked links and Mermaid syntax against the repository. |
 
-Genie asks for clarification when a request has no identifiable dish, filter or recommendation intent. When a requested dish or category has no eligible match, Genie explains the miss and leaves the cart unchanged. It waits for consent before broadening the search. A follow-up such as “show more” prioritizes unseen dishes. The search preserves diet, allergen, city and budget restrictions. A range such as “500 to 1000” uses ₹1,000 as the requested ceiling. Recommendations still respect the saved budget and account for quantity.
+Codex assisted with development and debugging. Groq and Gemini are optional runtime planners. The recorded local evaluation used neither provider.
 
-A non-vegetarian profile permits a mixed menu. An explicit non-veg request restricts recommendations to non-veg dishes, and an egg request uses the catalogue’s separate egg label. The catalogue has no verified vegan flag, so Genie declines vegan requests.
+<details>
+<summary>Challenge data, location and weather sources</summary>
 
-Location checks use the six configured delivery cities, an offline [GeoNames](https://www.geonames.org/) city and country index via geonamescache, and ISO subdivisions via pycountry. Recognized unsupported locations receive the service-area list. For a different supported city, switch the profile before searching. Small towns, alternate spellings and names shared with foods can be ambiguous. The index is not a full street-address geocoder.
+- [India AI Open v1 archive](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip) · [Dataset guide](data/README.md). JSON seeds the catalogue. CSV supports comparison. The evaluator reads the sample intents separately from the ordering path.
+- [GeoNames](https://www.geonames.org/) via geonamescache and ISO subdivisions via pycountry support offline location recognition. Small towns, variant spellings and names shared with foods can be ambiguous.
+- [Open-Meteo](https://open-meteo.com/) supplies temperature and precipitation using the selected city centre.
 
-The evaluator checks the safety of every returned option, including those shown with a refusal. It counts a blocked request as a miss when an actual match is required. It also checks dessert categories and requested biryani types against the catalogue. For example, affordable snacks in Mumbai do not satisfy a request for dessert. Cases that explicitly accept refusal or alternatives retain that scoring rule.
+</details>
 
-Case 6 names an absent restaurant. A separate regression checks that the real injected description on R007 is excluded. The high-value branch is also tested with a real available dish in a separate regression.
+<details>
+<summary>Interface references, typography and image credits</summary>
 
-## Feature status
+The catalogue supplies no restaurant photos. The AI-generated landing image and 46 dish illustrations are illustrative. [Dish mapping](web/src/dishes.json) assigns each base dish a tile across three local WebP grids. Portions share a tile. Restaurant cards use a menu dish.
 
-- **Group orders** — The host shares a one-hour link. Contributors add eligible dishes, and only the owner can confirm the order. Server tests cover contribution and revocation.
-- **Voice in/out** — Tap the mic on Discover or in chat. The timer starts when recognition starts. Animated bars indicate listening and do not measure loudness. Stop, review the editable draft, then send. Microphone input was manually verified. Genie reads replies to dictated messages aloud. The voice preference also enables spoken replies to typed messages.
+- [Expandable tabs](https://21st.dev/@rjcuff2000/components/expandable-tabs) with Framer Motion, Lucide and usehooks-ts.
+- [Dish Orbit Carousel](https://21st.dev/@kedhareswer/components/dish-orbit-carousel) with GSAP and [Outfit](web/public/orbit-outfit-OFL.txt).
+- 21st references for the [split landing layout](https://21st.dev/community/sites?site=postmarkapp.com&section=01-section) and [menu](https://21st.dev/@olewandowski1/components/menu-1).
 
-- **Implemented and tested locally** — signup/login, guest tokens, user isolation, search, menus, cart changes, approvals, status simulation, cancellation, web chat, MCP transport, handling of diet and allergen labels, order recall, group contributions, time-based suggestions and weather lookup with fallback.
-- **Browser-dependent** — speech input and spoken replies rely on browser support, permissions and usually HTTPS. Short Hinglish commands are supported locally. Richer language depends on the model.
+Additional illustrative photos from Unsplash include [Biryani](https://images.unsplash.com/photo-1589302168068-964664d93dc0) · [Dosa](https://images.unsplash.com/photo-1668236543090-82eba5ee5976) · [Salad](https://images.unsplash.com/photo-1512621776951-a57141f2eefd) · [Curry](https://images.unsplash.com/photo-1603894584373-5ac82b2ae398) · [Noodles](https://images.unsplash.com/photo-1612929633738-8fe44f7ec841) · [Dessert](https://images.unsplash.com/photo-1606313564200-e75d5e30476c).
 
-## Hosting
+</details>
 
-For separate hosting, follow [Render with Vercel or AWS Amplify](DEPLOY.md).
-
-Use the Dockerfile on a host supporting long-lived HTTP responses. Set the public hostname in ALLOWED_HOSTS, configure a persistent PostgreSQL database and apply provider rate and spending limits. Use one app worker for this demo. Configure health checks at `/api/health`. Keep response buffering disabled for event streams. Run the smoke test and evaluator against the public origin. Verify in an incognito window and keep the service available through 31 January as required by the challenge.
-
-### Embedded previews
-
-If the browser blocks local storage, the app keeps login and voice settings in memory for the current page. Reloading starts a new guest session.
-
-For a 400 Invalid host header response behind a reverse proxy, check the Host header received by the app. Prefer forwarding the original public hostname. If the platform replaces it, add the verified proxy hostname to ALLOWED_HOSTS and the exact HTTPS preview origin to ALLOWED_ORIGINS. Restart the service and check both the homepage and /api/health. Keep host validation enabled.
-
-### Automatic HTTPS with Caddy
-
-On a Docker host, point a public domain at the server, allow inbound TCP ports 80 and 443, and set `SITE_DOMAIN` to the hostname alone and `DATABASE_URL` to a persistent PostgreSQL URL in `.env`. Run `docker compose up -d --build`. Caddy manages certificates, forwards streaming traffic and permits same-origin microphone access. Compose sets the public URL and allowed host automatically. On a managed hosting platform with built-in HTTPS, use the Dockerfile directly and configure the environment variables on the platform.
-
-## AI usage and sources
-
-| Stage | Assistance and verification |
-| --- | --- |
-| Initial build | Codex helped translate the brief into the database, commerce API, MCP contract, React client and tests. |
-| Iterations | Codex helped implement provider routing, responsive UI and voice controls from supplied examples. The app uses the browser speech APIs for dictation and playback. |
-| Submission checks | Codex ran local tests, exercised the public endpoint and reviewed failures. The first hosted run scored 31/40. Four extra misses involved a named venue and diet-constrained dinners. Added targeted parsing and regression coverage without changing the evaluator or catalogue. A second hosted run scored 34/40. The assistant requested clarification for an actionable dessert search. Recognized category and budget requests now use the same direct lookup as constrained meals. |
-| Phone transcript checks | Codex reproduced menu, category, budget and duplicate cart issues from a phone transcript and added chat and browser regressions. |
-| Chat verification | Codex added location and explicit diet checks, updated the unavailable-item flow and tested follow-ups across all six cities. |
-| Recommendations and guardrails | Codex reviewed meal ranking and unavailable-dish recommendations, fixed price and filter handling on alternatives and follow-ups, added regression tests and tightened the evaluator to distinguish a safe alternative from an exact match. |
-
-
-Codex assisted with interpreting the brief, implementing the React UI, backend, retrieval, MCP agent, guards, tests, documentation and debugging. The optional runtime planners use Groq and Gemini. No provider key was used to produce the recorded results. Review each module and keep this log up to date with your own changes before signing the submission declaration.
-
-The six challenge files come from the [official v1 archive](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip). JSON seeds the database and CSV is retained for comparison. The score runner alone reads intents.json. The challenge data includes city and location fields but no restaurant photos. The landing image and 46 dish illustrations are AI-generated examples. The mapping in `web/src/dishes.json` assigns each base dish to one tile across three local WebP grids. Portions share an illustration. Restaurant cards select a dish from each menu.
-
-The navigation adapts the supplied [expandable tabs](https://21st.dev/@rjcuff2000/components/expandable-tabs) pattern with Framer Motion, Lucide and usehooks-ts. The featured carousel adapts the supplied Dish Orbit Carousel component with GSAP and [Outfit](web/public/orbit-outfit-OFL.txt). The design draws on [21st’s split landing layout](https://21st.dev/community/sites?site=postmarkapp.com&section=01-section), [menu](https://21st.dev/@olewandowski1/components/menu-1) and [food carousel](https://21st.dev/@kedhareswer/components/dish-orbit-carousel) references. Codex assisted with the redesign, voice troubleshooting and deployment configuration.
-
-Additional illustrative photos from Unsplash include [Biryani](https://images.unsplash.com/photo-1589302168068-964664d93dc0) · [Dosa](https://images.unsplash.com/photo-1668236543090-82eba5ee5976) · [Salad](https://images.unsplash.com/photo-1512621776951-a57141f2eefd) · [Curry](https://images.unsplash.com/photo-1603894584373-5ac82b2ae398) · [Noodles](https://images.unsplash.com/photo-1612929633738-8fe44f7ec841) · [Dessert](https://images.unsplash.com/photo-1606313564200-e75d5e30476c). Weather data comes from [Open-Meteo](https://open-meteo.com/).
+[Back to top](#twiggy-genie)
