@@ -328,3 +328,16 @@ def test_vague_request_cannot_become_a_provider_recommendation(c, providers):
         assert reply["kind"] == "clarify" and not reply.get("items")
         assert trace == ["view_cart"]
     assert not calls
+
+
+def test_meal_description_is_not_a_literal_dish(client, providers):
+    calls, replies = providers
+    replies.append(groq(action="order", query="light lunch"))
+    token = client.post("/api/eval/token", json={"diet": "jain", "city": "Mumbai"})
+    client.headers["Authorization"] = "Bearer " + token.json()["token"]
+    reply, trace = turn(client, "get me a light jain lunch")
+    assert reply["kind"] == "preview" and not calls
+    assert "place_order" not in trace
+    assert all(
+        i["jain_friendly"] and i["veg_type"] == "veg" for i in reply["cart"]["items"]
+    )

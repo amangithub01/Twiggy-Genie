@@ -305,7 +305,9 @@ aside > *,
 .order-step[data-done="true"] .order-step-bar {
   background: #328051;
 }
-.receipt[data-status="OUT_FOR_DELIVERY"] .order-step[data-active="true"] .order-step-bar {
+.receipt[data-status="OUT_FOR_DELIVERY"]
+  .order-step[data-active="true"]
+  .order-step-bar {
   background: var(--red);
 }
 .order-step-label {

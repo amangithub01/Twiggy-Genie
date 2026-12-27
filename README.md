@@ -157,16 +157,16 @@ To reproduce the offline baseline, start the API against a new SQLite file with 
 GROQ_API_KEY='' GEMINI_API_KEY='' DATABASE_URL=sqlite:///audit.db python -m uvicorn main:app --port 8000
 ```
 
-Use `python evaluate.py --url https://twiggy-genie-u2ko.onrender.com --output live-results.json` for a separate hosted run. Model usage with no configured prices is reported as `null` (unknown). The recorded run shared the machine with regression tests. Timing varies by host and load.
+Use `python evaluate.py --url https://twiggy-genie-u2ko.onrender.com --output live-results.json` for a separate hosted run. Model usage with no configured prices is reported as `null` (unknown). The recorded run shared the machine with frontend checks. Timing varies by host and load.
 
 | Local controller with SQLite, loopback HTTP | Measured |
 | --- | ---: |
 | End-to-end tasks passed | 35/40 (87.5%) |
 | Detected constraint violations | 0 |
 | Mean MCP tool calls per task | 2.23 |
-| Mean task time including follow-up turns, excluding token creation | 519 ms |
+| Mean task time including follow-up turns, excluding token creation | 391 ms |
 | Model API cost for the full local run | USD 0 |
-| Regression tests in a clean SQLite environment | 113/113 |
+| Regression tests in a clean SQLite environment | 114/114 |
 | External SDK smoke test | 8/8 tools |
 
 These results apply to local mode, with test data the developer could inspect. They do not estimate a hidden score or hosted model performance. All five misses returned no eligible match. These are the exact prompts from [the supplied intents](data/intents.json).

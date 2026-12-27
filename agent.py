@@ -481,6 +481,7 @@ def meal_keyword(query, base):
         "supper",
         "good",
         "nice",
+        "light",
         "best",
         "other",
         "more",
@@ -515,8 +516,7 @@ async def plan(text, metrics, base=None):
     # A constrained meal search is actionable without picking a cuisine.
     # Only skip inference if every term is already represented by the parser.
     if (
-        base.action == "find"
-        and base.max_price
+        base.action in ("find", "order")
         and not base.query
         and (
             base.cuisine
@@ -527,6 +527,9 @@ async def plan(text, metrics, base=None):
             "a",
             "an",
             "me",
+            "get",
+            "order",
+            "light",
             "find",
             "suggest",
             "for",
