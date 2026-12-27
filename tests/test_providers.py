@@ -249,3 +249,27 @@ def test_groq_only_no_gemini_key(c, providers, monkeypatch):
         for url, request in calls
     )
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize("query", ["spicy", "spicy vegetarian dish", "something spicy"])
+def test_spice_and_diet_are_filters_not_dish_names(c, providers, query):
+    _, replies = providers
+    replies.append(groq(query=query, cuisine="Vegetarian"))
+    reply, trace = turn(
+        c, "Find a spicy vegetarian dish under 300 rupees without peanuts"
+    )
+    assert reply["kind"] == "suggest" and reply["items"]
+    assert trace == ["view_cart", "search_restaurants"]
+    assert all(
+        item["spice_level"] >= 4
+        and item["veg_type"] == "veg"
+        and item["price"] <= 300
+        and "peanut" not in item["allergens"]
+        for item in reply["items"]
+    )
+
+
+def test_meal_keyword_keeps_named_dishes():
+    for dish in ["veg dum biryani", "veg manchurian", "dosa"]:
+        text = "find spicy vegetarian " + dish
+        assert agent.meal_keyword("spicy " + dish, agent.interpret(text)) == dish
