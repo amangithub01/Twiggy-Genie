@@ -7,6 +7,49 @@ from datetime import UTC, datetime
 from playwright.sync_api import expect, sync_playwright
 
 
+def check_featured_cart(browser, url):
+    page = browser.new_page(
+        viewport={"width": 1440, "height": 960}, reduced_motion="reduce"
+    )
+    page.goto(url, wait_until="domcontentloaded")
+    card = page.locator('.dsh-body[aria-hidden="false"]')
+    action = card.locator(".dish-purchase")
+    expect(action).to_be_visible(timeout=30000)
+    expect(page.get_by_label("Read dish aloud")).to_have_count(0)
+    empty = page.get_by_role("button", name="Your cart, 0 items", exact=True)
+    page.get_by_role("tab", name="Diet & allergens").click()
+    card.get_by_role("button", name="Like").click()
+    card.get_by_role("button", name="Not for me").click()
+    expect(empty).to_be_visible()
+    label = page.locator(".dsh-th [aria-current] span:last-child").last.inner_text()
+    restaurant = card.locator(".dsh-restaurant").inner_text()
+    # The details themselves must work, even when the price button isn't clicked.
+    card.locator(".dsh-restaurant").click()
+    expect(action).to_contain_text("View cart · 1 added")
+    page.reload(wait_until="domcontentloaded")
+    page.get_by_role("button", name="Next dish", exact=True).click()
+    expect(action).to_contain_text("View cart · 1 added")
+    action.press("Enter")
+    cart = page.get_by_role("dialog", name="Your cart")
+    expect(cart.locator(".cart-item strong")).to_have_text(label)
+    expect(cart.locator(".cart-item small")).to_contain_text(restaurant)
+    expect(cart.locator(".stepper")).to_have_text("1")
+    cart.get_by_role("button", name="Increase").click()
+    expect(cart.locator(".stepper")).to_have_text("2")
+    cart.get_by_role("button", name="Close").click()
+    expect(action).to_contain_text("View cart · 2 added")
+    action.click()
+    for count in ("2", "1"):
+        expect(cart.locator(".stepper")).to_have_text(count)
+        cart.get_by_role("button", name="Decrease").click()
+    expect(cart.locator(".cart-item")).to_have_count(0)
+    cart.get_by_role("button", name="Close").click()
+    expect(action).to_contain_text("Add to cart")
+    expect(empty).to_be_visible()
+    page.close()
+    print("Featured card, cart persistence and quantity checks passed")
+
+
 def check(browser, url):
     page = browser.new_page(
         viewport={"width": 1440, "height": 960}, reduced_motion="reduce"
@@ -106,8 +149,8 @@ if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
         try:
-            check(
-                browser, sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8000"
-            )
+            url = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8000"
+            check_featured_cart(browser, url)
+            check(browser, url)
         finally:
             browser.close()

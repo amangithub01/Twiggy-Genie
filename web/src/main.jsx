@@ -973,7 +973,7 @@ function App({ resetSession }) {
     <>
       {home ? (
         <Discover
-          {...{ me, send, edit, text, type, sound, count, modal }}
+          {...{ me, send, edit, text, type, sound, count, modal, group }}
           brand={<Brand />}
           start={showChat}
           open={(name, v) => {

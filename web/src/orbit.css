@@ -44,7 +44,7 @@
 .dsh-root .dsh-card {
   background: #fffdf8de;
   left: 694px;
-  top: 101px;
+  top: 86px;
   width: 236px;
   border: 1px solid #ffffffde;
 }
@@ -83,6 +83,43 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+}
+/* The dish details and price share a single, keyboard-accessible cart action. */
+.dsh-root .dsh-body .dish-purchase {
+  text-align: left;
+  display: flex;
+  flex: 1;
+  width: 100%;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 0;
+  margin-bottom: 9px;
+  color: var(--color-foreground);
+}
+.dish-cart-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 38px;
+  border-radius: 24px;
+  font-size: 13px;
+  font-weight: 600;
+  background: #bf380e;
+  color: white;
+}
+.dish-purchase:is(:hover, :focus-visible) .dish-cart-action {
+  background: #9f2d0c;
+}
+.dish-cart-action[data-saved="true"] {
+  background: #276039;
+}
+.dish-purchase:is(:hover, :focus-visible) .dish-cart-action[data-saved="true"] {
+  background: #194627;
+}
+.dsh-root .dish-purchase[aria-disabled="true"] {
+  cursor: wait;
 }
 .dish-source {
   display: flex;
@@ -138,6 +175,7 @@
   background: #d64b23;
 }
 .dsh-root .dish-allergy {
+  display: block;
   font-size: 12.5px;
   color: #625745;
   margin: 0 0 16px;
@@ -338,8 +376,9 @@
   .dsh-root .dsh-tabs {
     margin-bottom: 12px;
   }
+  .dish-cart-action,
   .dsh-root .dsh-react button {
-    height: 42px;
+    height: 44px;
   }
   .dsh-root .dish-counter {
     top: 25px;

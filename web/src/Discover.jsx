@@ -64,17 +64,6 @@ function featured(d, i) {
         d.veg_type
       ] ?? d.veg_type,
     allergenLabel: allergens,
-
-    description:
-      "Spice " +
-      d.spice_level +
-      "/5 · " +
-      d.veg_type +
-      " · " +
-      d.eta +
-      " min delivery. Allergens — " +
-      allergens +
-      ".",
   };
 }
 export function Photo({ name }) {
@@ -135,6 +124,7 @@ export function Discover({
   sound,
   count,
   modal,
+  group,
 }) {
   const p = me.profile;
   const [venues, setVenues] = useState(null),
@@ -294,7 +284,9 @@ export function Discover({
             height="min(49vw, 720px, 85svh)"
             feedback={feedback}
             reactTo={reactTo}
-            read={sound.read}
+            cartItems={me.cart.items}
+            groupCart={Boolean(group)}
+            onViewCart={() => open("Your cart")}
             preferences={() => open("Preferences")}
             onMenu={(d) =>
               open(

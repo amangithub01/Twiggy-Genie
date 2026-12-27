@@ -2,7 +2,7 @@ import React from "react";
 import {
   ShoppingBag,
   Utensils,
-  Volume2,
+  Check,
   SlidersHorizontal,
   ChevronLeft,
   ChevronRight,
@@ -50,7 +50,6 @@ export type Dish = {
   label?: string;
   rating: number;
   restaurant: string;
-  description: string;
   id: string;
   price: number;
   position: string;
@@ -67,8 +66,10 @@ export type DishOrbitCarouselProps = {
   /** Embedded display face (Outfit, OFL). Pass null to use the host's font. */
   fontSrc?: string | null;
   onMenu?: (dish: Dish, index: number) => void;
-  onOrder?: (dish: Dish, index: number) => void;
-  read: (message: string) => void;
+  onOrder: (dish: Dish, index: number) => Promise<void>;
+  cartItems: { id: string; quantity: number }[];
+  groupCart: boolean;
+  onViewCart: () => void;
   preferences: () => void;
   feedback: Record<string, number>;
   reactTo: (id: string, value: number) => void;
@@ -263,7 +264,9 @@ export function DishOrbitCarousel({
   fontSrc = "/orbit-outfit.woff2",
   onMenu,
   onOrder,
-  read,
+  cartItems,
+  groupCart,
+  onViewCart,
   preferences,
   feedback,
   reactTo,
@@ -502,12 +505,16 @@ export function DishOrbitCarousel({
 
   const start = stripStart(index, n, VISIBLE);
   const dish = dishes[index];
+  // Read the current quantity from the saved cart, including changes from other tabs.
+  const quantity = groupCart
+    ? 0
+    : (cartItems.find((item) => item.id === dish.id)?.quantity ?? 0);
   const [adding, setAdding] = useState(false);
   async function add() {
     if (adding || moving) return;
     setAdding(true);
     try {
-      await onOrder?.(dish, index);
+      await onOrder(dish, index);
     } finally {
       setAdding(false);
     }
@@ -556,25 +563,6 @@ export function DishOrbitCarousel({
             <i /> {String(n).padStart(2, "0")}
           </div>
           <div className="dsh-top">
-            <button
-              type="button"
-              className="dsh-btn"
-              title="Read dish aloud"
-              aria-label="Read dish aloud"
-              onClick={() =>
-                read(
-                  dish.label +
-                    ", " +
-                    dish.price +
-                    " rupees, from " +
-                    dish.restaurant +
-                    ". " +
-                    dish.description,
-                )
-              }
-            >
-              <Volume2 size={19} />
-            </button>
             <button
               type="button"
               className="dsh-btn"
@@ -693,7 +681,9 @@ export function DishOrbitCarousel({
               onClick={add}
             >
               <ShoppingBag size={16} />{" "}
-              {adding ? "Adding…" : "Add · ₹" + dish.price}
+              {adding
+                ? "Adding…"
+                : (quantity ? "Add one · ₹" : "Add · ₹") + dish.price}
             </button>
             <button
               type="button"
@@ -759,54 +749,96 @@ export function DishOrbitCarousel({
                   className="dsh-body"
                   aria-hidden={i !== index}
                 >
-                  <div className="dish-source">
-                    <p className="dsh-restaurant">{d.restaurant}</p>
-                    <span
-                      className="dish-score"
-                      aria-label={"Dish rating " + d.rating + " out of 5"}
-                    >
-                      <Star size={13} fill="currentColor" />{" "}
-                      {d.rating.toFixed(1)}
-                    </span>
-                  </div>
-                  {tab === "overview" ? (
-                    <div className="dish-facts">
-                      <span>
-                        <Timer size={15} />
-                        {d.prep_minutes} min prep · {d.portion}
-                      </span>
-                      <span>
-                        <Flame size={15} />
-                        Spice
-                        <span className="spice-scale" aria-hidden="true">
-                          {[1, 2, 3, 4, 5].map((step) => (
-                            <i key={step} data-on={step <= d.spice_level} />
-                          ))}
+                  <button
+                    type="button"
+                    className="dsh-btn dish-purchase"
+                    disabled={i !== index || moving}
+                    aria-disabled={adding}
+                    aria-describedby={"dish-facts-" + d.id}
+                    aria-label={
+                      quantity
+                        ? "View cart, " + quantity + " × " + d.label
+                        : (groupCart ? "Add to group cart" : "Add to cart") +
+                          ", " +
+                          d.label +
+                          " · ₹" +
+                          d.price
+                    }
+                    onClick={() => {
+                      if (!adding && !moving && i === index) {
+                        if (quantity) onViewCart();
+                        else add();
+                      }
+                    }}
+                  >
+                    <span id={"dish-facts-" + d.id}>
+                      <span className="dish-source">
+                        <span className="dsh-restaurant">{d.restaurant}</span>
+                        <span
+                          className="dish-score"
+                          aria-label={"Dish rating " + d.rating + " out of 5"}
+                        >
+                          <Star size={13} fill="currentColor" />{" "}
+                          {d.rating.toFixed(1)}
                         </span>
-                        {d.spice_level}/5
                       </span>
-                    </div>
-                  ) : (
-                    <div className="dish-facts">
-                      <span>
-                        {d.veg_type === "veg" ? (
-                          <Leaf size={15} />
-                        ) : (
-                          <UtensilsCrossed size={15} />
-                        )}
-                        {d.dietLabel}
+                      {tab === "overview" ? (
+                        <span className="dish-facts">
+                          <span>
+                            <Timer size={15} />
+                            {d.prep_minutes} min prep · {d.portion}
+                          </span>
+                          <span>
+                            <Flame size={15} />
+                            Spice
+                            <span className="spice-scale" aria-hidden="true">
+                              {[1, 2, 3, 4, 5].map((step) => (
+                                <i key={step} data-on={step <= d.spice_level} />
+                              ))}
+                            </span>
+                            {d.spice_level}/5
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="dish-facts">
+                          <span>
+                            {d.veg_type === "veg" ? (
+                              <Leaf size={15} />
+                            ) : (
+                              <UtensilsCrossed size={15} />
+                            )}
+                            {d.dietLabel}
+                          </span>
+                          <span>
+                            <ShieldCheck size={15} />
+                            {d.jain_friendly
+                              ? "Jain-friendly"
+                              : "No Jain-friendly label"}
+                          </span>
+                        </span>
+                      )}
+                      <span className="dish-allergy">
+                        <b>Allergens</b> {d.allergenLabel}
                       </span>
-                      <span>
-                        <ShieldCheck size={15} />
-                        {d.jain_friendly
-                          ? "Jain-friendly"
-                          : "No Jain-friendly label"}
-                      </span>
-                    </div>
-                  )}
-                  <p className="dish-allergy">
-                    <b>Allergens</b> {d.allergenLabel}
-                  </p>
+                    </span>
+                    <span
+                      className="dish-cart-action"
+                      data-saved={Boolean(quantity)}
+                    >
+                      {quantity ? (
+                        <Check size={16} />
+                      ) : (
+                        <ShoppingBag size={15} />
+                      )}
+                      {adding
+                        ? "Adding…"
+                        : quantity
+                          ? "View cart · " + quantity + " added"
+                          : (groupCart ? "Add to group cart" : "Add to cart") +
+                            " · ₹" +
+                            d.price}
+                    </span>
+                  </button>
                   <div className="dsh-react">
                     <button
                       type="button"

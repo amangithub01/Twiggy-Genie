@@ -31,7 +31,9 @@ python -m uvicorn main:app --host 127.0.0.1 --port 8000
 
 Start at `/` to explore up to six featured dishes from open restaurants in your city. The carousel respects the profile diet, listed allergens and per-item budget. Select a thumbnail, use arrow keys within the carousel, or swipe across the plate. Scrolling goes directly to the menu. Reduced-motion mode skips plate and navigation animations. The expandable navigation moves to the bottom of narrow screens. Use Escape to close a dialog and return to the control that opened it. If the cart changes or a five-minute preview expires, review the cart again before confirming.
 
-**View menu** opens the featured restaurant. **Add** updates the cart and leaves checkout for explicit review. The speaker reads the current dish, price and listed allergen information. **Like** moves an item up in Top picks and **Skip** moves it down. This feedback lasts until you leave the page or change your profile.
+Select the featured restaurant name, rating, dish details or **Add to cart** to save one serving. The card then shows the saved quantity. Select it again to view the cart or use **Add one** beside the dish to increase the quantity. The same session keeps the cart across refreshes. **Review order** shows the checkout preview. Only confirmed orders appear in **My orders**.
+
+**View menu** opens the featured restaurant. **Overview** and **Diet & allergens** switch between details without changing the cart. **Like** moves an item up in Top picks and **Skip** moves it down. This feedback lasts until you leave the page or change your profile.
 
 The region selector changes the delivery city. Open a menu to choose a portion and add it to the cart. Select **Ask Genie** or visit `/#chat` for the conversation and tool trace.
 
@@ -113,7 +115,7 @@ python smoke_mcp.py http://127.0.0.1:8000
 python evaluate.py --url http://127.0.0.1:8000 --output results.json
 ```
 
-For an optional browser check, run these commands with the local server running and at least two featured dishes available in the guest city. It resizes the page across nine widths and checks keyboard focus, registration fields, GPS pin selection and removal, dish selection, preview expiry and declining an order. The check uses a fresh guest and never confirms a purchase.
+For an optional browser check, run these commands with the local server running and at least two featured dishes available in the guest city. It resizes the page across nine widths and checks keyboard focus, registration fields, GPS pin selection and removal, featured dish selection, cart persistence across a reload, quantity changes, preview expiry and declining an order. The check uses a fresh guest and never confirms a purchase.
 
 ```sh
 python -m pip install playwright
