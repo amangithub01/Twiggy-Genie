@@ -1,6 +1,15 @@
 import { storage } from "./storage";
 import { useRef, useState, useEffect } from "react";
 
+// Only repair food and cart vocabulary in the editable draft. Never infer consent.
+function foodDraft(transcript) {
+  return transcript
+    .replace(/\bdesert(s?)\b/gi, "dessert$1")
+    .replace(/\b((?:in|to|review|show|view) (?:the |my )?)card\b/gi, "$1cart")
+    .replace(/\bchhole bhature\b/gi, "Chole Bhature")
+    .replace(/\b(?:pow|pao) bhaji\b/gi, "Pav Bhaji");
+}
+
 export function useVoice(text, type, toast) {
   const current = useRef(null),
     micDraft = useRef(false),
@@ -86,7 +95,10 @@ export function useVoice(text, type, toast) {
       };
       rec.onresult = (e) => {
         if (current.current !== rec) return;
-        const next = [text, ...Array.from(e.results, (r) => r[0].transcript)]
+        const next = [
+          text,
+          ...Array.from(e.results, (r) => foodDraft(r[0].transcript)),
+        ]
           .join(" ")
           .trim()
           .slice(0, 600);

@@ -166,3 +166,15 @@ def destination(text):
         }:
             return loc[1].title()
     return supported
+
+
+def food_transcript(text):
+    """Resolve common en-IN food homophones without guessing approvals or numbers."""
+    text = re.sub(
+        r"\bdess?erts?\b|\b(?:dess?art|dessertt|desseret|desertt)s?\b", "dessert", text
+    )
+    text = re.sub(r"\b(?:chhole|choley|chholay) bhatur[ae]y?\b", "chole bhature", text)
+    text = re.sub(r"\b(?:pow|pao|pav) (?:bhaji|baji|bhajji)\b", "pav bhaji", text)
+    return re.sub(
+        r"\b((?:in|to|review|show|view) (?:the |my )?)card\b", r"\1cart", text
+    )

@@ -42,14 +42,14 @@ def check(page, url):
     page.goto(url.rstrip("/") + "/#chat", wait_until="domcontentloaded")
     page.set_default_timeout(50000)
 
-    def speak(text):
+    def speak(text, expected=None):
         page.evaluate("(t) => window.nextTranscript=t", text)
         page.get_by_role("button", name="Voice input").click()
         expect(page.locator(".voiceWave i")).to_have_count(48)
         expect(page.get_by_role("button", name="Send message")).to_be_disabled()
         page.get_by_role("button", name="Stop listening").click()
         expect(page.get_by_role("timer")).to_have_count(0)
-        expect(page.get_by_label("Message Genie")).to_have_value(text)
+        expect(page.get_by_label("Message Genie")).to_have_value(expected or text)
         start = perf_counter()
         with page.expect_response("**/api/chat") as res:
             page.get_by_role("button", name="Send message").click()
@@ -70,6 +70,14 @@ def check(page, url):
         )
         return answer, trace
 
+    menu, tools = speak("show the desert menu", "show the dessert menu")
+    assert menu["kind"] == "suggest" and "add_to_cart" not in tools
+    assert all(
+        i["name"].startswith(
+            ("Fruit Custard", "Gulab Jamun", "Peanut Chikki", "Rasmalai")
+        )
+        for i in menu["items"]
+    )
     preview, trace = speak("Order a vegetarian dosa under 300 rupees without peanuts")
     assert preview["kind"] == "preview" and trace.count("add_to_cart") == 1
     item = preview["cart"]["items"][0]

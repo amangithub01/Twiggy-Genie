@@ -83,6 +83,12 @@ Render exposes the deployed commit prefix as `revision` when available. Check `/
 2. Allow the microphone in the browser’s site controls and the device’s privacy settings. Reload after changing permissions. Tap the microphone, dictate a request, stop and review it before sending.
 3. Genie reads replies to voice messages aloud. For typed messages, turn on spoken replies in chat or tap the speaker on one reply. Speech recognition availability varies by browser and may require internet access. The browser may send audio to its speech service. Keyboard dictation also works in the text field.
 
+### Voice and menu requests
+
+Speech recognition produces an editable draft. Genie corrects common food and cart confusions such as “desert menu” and “to my card”. Try “show the dessert menu”, then “what other things are there?” to browse the same category. Availability questions leave the cart unchanged. “Spicy Indian foods” searches North and South Indian restaurants with the spice filter.
+
+“Increase my budget to 2000” changes the recommendation budget for the conversation. The saved profile and order approval checks stay in effect. Ambiguous speech such as “place disorder” opens a review. Only an explicit confirmation of a valid preview can place an order.
+
 ### Simulated orders
 
 Confirming a valid preview creates the order immediately. Follow its progress in **My orders** or call `track_order` with the order ID. The simulator advances every 30 seconds from `PLACED` through `ACCEPTED`, `PREPARING`, `OUT_FOR_DELIVERY` and `DELIVERED`. You can cancel through `PREPARING`.
@@ -157,16 +163,16 @@ To reproduce the offline baseline, start the API against a new SQLite file with 
 GROQ_API_KEY='' GEMINI_API_KEY='' DATABASE_URL=sqlite:///audit.db python -m uvicorn main:app --port 8000
 ```
 
-Use `python evaluate.py --url https://twiggy-genie-u2ko.onrender.com --output live-results.json` for a separate hosted run. Model usage with no configured prices is reported as `null` (unknown). The recorded run shared the machine with frontend checks. Timing varies by host and load.
+Use `python evaluate.py --url https://twiggy-genie-u2ko.onrender.com --output live-results.json` for a separate hosted run. Model usage with no configured prices is reported as `null` (unknown). The recorded run shared the machine with regression tests. Timing varies by host and load.
 
 | Local controller with SQLite, loopback HTTP | Measured |
 | --- | ---: |
 | End-to-end tasks passed | 35/40 (87.5%) |
 | Detected constraint violations | 0 |
 | Mean MCP tool calls per task | 2.23 |
-| Mean task time including follow-up turns, excluding token creation | 391 ms |
+| Mean task time including follow-up turns, excluding token creation | 292 ms |
 | Model API cost for the full local run | USD 0 |
-| Regression tests in a clean SQLite environment | 114/114 |
+| Regression tests in a clean SQLite environment | 119/119 |
 | External SDK smoke test | 8/8 tools |
 
 These results apply to local mode, with test data the developer could inspect. They do not estimate a hidden score or hosted model performance. All five misses returned no eligible match. These are the exact prompts from [the supplied intents](data/intents.json).
@@ -220,6 +226,7 @@ On a Docker host, point a public domain at the server, allow inbound TCP ports 8
 | Initial build | Codex helped translate the brief into the database, commerce API, MCP contract, React client and tests. |
 | Iterations | Codex helped implement provider routing, responsive UI and voice controls from supplied examples. The app uses the browser speech APIs for dictation and playback. |
 | Submission checks | Codex ran local tests, exercised the public endpoint and reviewed failures. The first hosted run scored 31/40. Four extra misses involved a named venue and diet-constrained dinners. Added targeted parsing and regression coverage without changing the evaluator or catalogue. A second hosted run scored 34/40. The assistant requested clarification for an actionable dessert search. Recognized category and budget requests now use the same direct lookup as constrained meals. |
+| Phone transcript checks | Codex reproduced menu, category, budget and duplicate cart issues from a phone transcript and added chat and browser regressions. |
 | Chat verification | Codex added location and explicit diet checks, updated the unavailable-item flow and tested follow-ups across all six cities. |
 | Recommendations and guardrails | Codex reviewed meal ranking and unavailable-dish recommendations, fixed price and filter handling on alternatives and follow-ups, added regression tests and tightened the evaluator to distinguish a safe alternative from an exact match. |
 

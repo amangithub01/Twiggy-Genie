@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 import llm
 from commerce import can_eat, history
 from groq_planner import Tool
-from retrieval import destination, match
+from retrieval import destination, food_transcript, match
 from storage import CITIES, Allergen, Diet, Login, RuleError, Session, digest, engine
 
 
@@ -72,6 +72,8 @@ def number(text, pattern, default=None):
 def is_other_options(text):
     return bool(
         re.search(
+            r"\b(?:another|other|more) (?:desserts?|items?|indian foods?)\b|"
+            r"^(?:what (?:other things|else) (?:is|are) there|what else do you have|anything more)$|"
             r"^(?:another|more|other|show more)(?: please)?$|\b(?:another|more|other)\s+(?:non[ -]?veg|chicken|fish|egg|mutton|seafood)\b|"
             r"\b(?:other|more|different|else|another)\s+(?:options?|dishes?|choices?|suggestions?|food|meals?)\b"
             r"|\b(?:what|show|give|suggest)(?:\s+me)?\s+(?:other|more|else)\b"
@@ -303,6 +305,7 @@ def interpret(t):
         ):
             p.exclude_allergens.append(label)
     for word, label in [
+        ("indian", "Indian"),
         ("south indian", "South Indian"),
         ("north indian", "North Indian"),
         ("chinese", "Chinese"),
@@ -888,6 +891,7 @@ async def dialogue(t, p, state, call, metrics):
             cart=c,
         )
 
+    t = food_transcript(t)
     pending = state.pop("pending", None)
     place = destination(t)
     if not place and is_other_options(t):
@@ -920,6 +924,40 @@ async def dialogue(t, p, state, call, metrics):
     if is_other_options(t) and state.get("vegan"):
         return answer("I can’t verify vegan ingredients. Nothing was added.", "blocked")
     state.pop("vegan", None)
+    # A mistaken transcription can request review, never grant consent.
+    if (
+        re.fullmatch(r"(?:please )?place (?:this|the|my) order(?: please)?", t)
+        and pending
+    ):
+        t = "place order"
+    elif re.match(
+        r"^(?:please )?(?:place (?:disorder|(?:this |the |my )?order)|proceed(?: with)? (?:my |this |the )?(?:order|cart)|confirm (?:my |this |the )?order)\b",
+        t,
+    ) and t not in ("place order", "confirm order"):
+        if not (await call("view_cart"))["items"]:
+            return ask("Your cart is empty. Which dish would you like to add?")
+        return await review()
+
+    # An explicit change is scoped to recommendations in this chat. The stored
+    # budget and the independent order approval check are never modified.
+    change = re.search(
+        r"\b(?:increase|raise|set|change|reduce|lower) (?:my |the )?budget(?: to| by)? ?₹?([1-9]\d{0,6})\b",
+        t,
+    )
+    if change:
+        amount = int(change[1])
+        if " by" in change[0]:
+            amount = state.get("search_budget", p["budget"]) + (
+                -amount if change[0].startswith(("reduce", "lower")) else amount
+            )
+        if not 1 <= amount <= 1000000:
+            return ask("What budget between ₹1 and ₹1,000,000 should I use?")
+        state["search_budget"] = amount
+        t = t.replace(change[0], "").strip(" ,.")
+        if not t:
+            return answer(
+                f"I’ll use ₹{amount} for searches in this chat. Your saved budget is unchanged."
+            )
     strict = wants_nonveg(t)
     alternatives = state.pop("alternatives", None)
     other_options = is_other_options(t)
@@ -936,6 +974,15 @@ async def dialogue(t, p, state, call, metrics):
         if other_options:
             refined = interpret(t)
             keep_filters(refined, alternatives)
+            if (
+                not refined.query
+                and not refined.cuisine
+                and re.fullmatch(
+                    r"(?:another|more|show more|other|what (?:other things|else) (?:is|are) there)",
+                    t,
+                )
+            ):
+                refined.cuisine = state.get("preferences", {}).get("cuisine", "")
             alternatives = refined.model_dump() | {"action": "find"}
         t = "suggest food"
     else:
@@ -1072,7 +1119,30 @@ async def dialogue(t, p, state, call, metrics):
         spec = Plan(**alternatives)
     else:
         parsed = interpret(t)
-        spec = await plan(t, metrics, parsed)
+        browse = bool(
+            re.search(
+                r"\b(?:available|availability|menu|can i order|do you have|can i get a list|which i can order)\b",
+                t,
+            )
+        )
+        if browse and not re.search(r"\br\d{3}\b", t):
+            parsed.action = "find"
+            if not parsed.cuisine and not match(t):
+                parsed.query = re.sub(
+                    r"\b(?:menu|available|availability|other|list|which|items|does|any)\b",
+                    "",
+                    parsed.query,
+                ).strip()
+            if not parsed.query and not parsed.cuisine and "menu" in t:
+                parsed.cuisine = state.get("preferences", {}).get("cuisine", "")
+            spec = parsed
+        elif (
+            parsed.cuisine in {"Desserts", "Indian", "North Indian", "South Indian"}
+            and parsed.action == "find"
+        ):
+            spec = parsed
+        else:
+            spec = await plan(t, metrics, parsed)
         range_only = re.fullmatch(r"₹?\d{2,}\s+(?:to\s+)?₹?\d{2,}(?: rupees)?", t)
         if range_only:
             old = state.get("preferences", {})
@@ -1086,6 +1156,8 @@ async def dialogue(t, p, state, call, metrics):
             if previous:
                 strict |= state.get("nonveg_only", False)
                 keep_filters(spec, previous)
+                if not spec.cuisine and not spec.query and previous.get("cuisine"):
+                    spec.cuisine = previous["cuisine"]
                 if re.fullmatch(r"(?:another|more|other|show more)(?: please)?", t):
                     spec.query = previous["query"]
                     spec.cuisine = previous["cuisine"]
@@ -1182,7 +1254,9 @@ async def dialogue(t, p, state, call, metrics):
     # Explicit orders can trigger the over-budget approval flow. Recommendations
     # are capped before the MCP lookup, including when the result set is empty.
     spent = 0 if spec.action == "swap" else cart["total"]
-    cap = recommendation_limit(spec, p)
+    cap = recommendation_limit(
+        spec, {**p, "budget": state.get("search_budget", p["budget"])}
+    )
     if spec.max_price:
         total = cap if spec.action == "find" else spec.max_price
         args["max_price"] = max(0, total - spent) // spec.quantity
@@ -1308,10 +1382,14 @@ async def dialogue(t, p, state, call, metrics):
     )
     if hinglish:
         text_out = f"Yeh options {p['city']} mein aapki preferences se match karte hain: {summary}."
+    elif len(choices) == 1:
+        text_out = f"Here’s one eligible option in {p['city']}: {summary}."
     elif alternatives or other_options:
         text_out = f"Here are other eligible options in {p['city']}: {summary}."
     else:
         text_out = (
             f"Here are {len(choices)} eligible options in {p['city']}: {summary}."
         )
+    if change:
+        text_out = f"Search budget for this chat: ₹{amount}. " + text_out
     return answer(text_out, "suggest", items=choices)
