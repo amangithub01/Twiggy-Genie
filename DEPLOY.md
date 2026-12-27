@@ -19,9 +19,9 @@ Set **VITE_API_URL** to the Render origin including https, without /api or /mcp.
 
 ## 3. Connect the domains
 
-Copy the stable HTTPS frontend origin without a trailing slash. On **Render**, set both `ALLOWED_ORIGINS` and `PUBLIC_BASE_URL` to this frontend origin, then redeploy Render. Use exact domains. Changing preview URLs need separate approval in ALLOWED_ORIGINS. PUBLIC_BASE_URL is a single origin where Stripe returns buyers to their browser session.
+For a separate frontend, set `ALLOWED_ORIGINS` on Render to the exact HTTPS frontend origin without a trailing slash. Use a comma-separated list for additional trusted origins. Redeploy the backend after changing this value. The browser builds group links from the current frontend origin.
 
-Keep GROQ_API_KEY, GEMINI_API_KEY, STRIPE_SECRET_KEY (test only), STRIPE_WEBHOOK_SECRET and DATABASE_URL on Render only. For Stripe sandbox Checkout, register the **Render** origin plus `/api/stripe/webhook` for `checkout.session.completed`. The endpoint requires the matching signing secret. Confirm a simulated order first. See README.md for test card instructions.
+Keep `GROQ_API_KEY`, `GEMINI_API_KEY` and `DATABASE_URL` on Render only.
 
 ## 4. Verify before submitting
 

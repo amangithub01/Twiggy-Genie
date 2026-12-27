@@ -3,8 +3,6 @@ import { storage } from "./storage";
 import React, { useState, useRef, useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  CreditCard,
-  QrCode,
   House,
   CookingPot,
   MapPin,
@@ -48,7 +46,6 @@ import {
   DeliveryFields,
   distanceLabel,
 } from "./Account";
-import { QrPayment } from "./QrPayment";
 import { useVoice } from "./Voice";
 import { Discover, Photo, covers } from "./Discover";
 
@@ -428,9 +425,6 @@ function App({ resetSession }) {
     [error, notify] = useState(""),
     [home, setHome] = useState(!location.hash || location.hash === "#home"),
     [selected, select] = useState(null),
-    [paying, setPaying] = useState(false),
-    [qrOrder, setQrOrder] = useState(null),
-    [paymentError, setPaymentError] = useState(null),
     [link, share] = useState(""),
     [offline, retry] = useState(false);
   const [group, join] = useState(
@@ -468,28 +462,6 @@ function App({ resetSession }) {
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
   }, []);
-  const returned = useRef(false);
-  useEffect(() => {
-    if (!me || returned.current) return;
-    const checkout = new URLSearchParams(location.search).get("checkout");
-    if (!checkout) return;
-    returned.current = true;
-    history.replaceState(null, "", location.pathname + location.hash);
-    open("My orders");
-    if (checkout === "cancel") {
-      toast("Payment cancelled. Your simulated order is unchanged.");
-      return;
-    }
-    run(async () => {
-      const result = await api("stripe/verify", { session_id: checkout });
-      await refresh();
-      toast(
-        result.paid
-          ? "Stripe test payment verified."
-          : "Payment is still pending.",
-      );
-    });
-  }, [!!me]);
   async function run(fn) {
     try {
       return await fn();
@@ -876,33 +848,6 @@ function App({ resetSession }) {
       </div>
     </>
   );
-  const qrTarget =
-    qrOrder && (orders.find((v) => v.order_id === qrOrder.order_id) || qrOrder);
-  async function pay(id, qr = false) {
-    if (paying) return;
-    setPaying(true);
-    setPaymentError(null);
-    try {
-      const result = await api(qr ? "payments/qr/confirm" : "stripe/checkout", {
-        order_id: id,
-      });
-      if (!qr && !result.paid) {
-        location.assign(result.url);
-        return;
-      }
-      await refresh();
-      if (qr) open("My orders");
-      toast(
-        result.method === "qr_demo"
-          ? "QR test payment confirmed."
-          : "Stripe test payment verified.",
-      );
-    } catch (err) {
-      setPaymentError({ id, message: err.message });
-    } finally {
-      setPaying(false);
-    }
-  }
   function receipt(order) {
     const o = orders.find((v) => v.order_id === order.order_id) || order;
     return (
@@ -940,46 +885,6 @@ function App({ resetSession }) {
         ))}
         <b>₹{o.total}</b>
         <small>{o.address}</small>
-        {me.stripe.paid.includes(o.order_id) || o.qr_demo_paid ? (
-          <div className="safe">
-            <Check size={16} />{" "}
-            {o.qr_demo_paid
-              ? "QR / UPI test payment confirmed"
-              : "Stripe test payment verified"}
-          </div>
-        ) : (
-          o.status !== "CANCELLED" && (
-            <>
-              <div className="payment-options">
-                <button
-                  className="stripe"
-                  disabled={paying}
-                  onClick={() => pay(o.order_id)}
-                >
-                  <CreditCard size={17} /> Pay ₹{o.total} with Stripe
-                </button>
-                <button
-                  className="upi"
-                  disabled={paying}
-                  onClick={() => {
-                    setPaymentError(null);
-                    setQrOrder(o);
-                    open("Pay with QR / UPI");
-                  }}
-                >
-                  <QrCode size={18} /> Pay with QR / UPI
-                </button>
-              </div>
-              <small>Test payments only · No real charge</small>
-              {paymentError?.id === o.order_id &&
-                modal !== "Pay with QR / UPI" && (
-                  <p role="alert" className="payment-error">
-                    {paymentError.message}
-                  </p>
-                )}
-            </>
-          )
-        )}
         {["PLACED", "ACCEPTED", "PREPARING"].includes(o.status) && (
           <button
             className="browse"
@@ -1262,22 +1167,6 @@ function App({ resetSession }) {
                 <X size={19} />
               </button>
             </div>
-            {modal === "Pay with QR / UPI" && qrTarget && (
-              <>
-                <QrPayment
-                  order={qrTarget}
-                  stripePaid={me.stripe.paid.includes(qrTarget.order_id)}
-                  busy={paying}
-                  onConfirm={() => pay(qrTarget.order_id, true)}
-                  back={() => open("My orders")}
-                />
-                {paymentError?.id === qrTarget.order_id && (
-                  <p className="payment-error" role="alert">
-                    {paymentError.message}
-                  </p>
-                )}
-              </>
-            )}
             {modal === "Menu" && nav}
             {modal === "Your cart" && cart}
             {modal === "Preferences" && (
@@ -1322,7 +1211,7 @@ function App({ resetSession }) {
               <>
                 <p>
                   Invite friends to add dishes to your cart for one hour. Choose
-                  the same city. Only you can confirm checkout.
+                  the same city. Only you can place the order.
                 </p>
                 {link ? (
                   <>

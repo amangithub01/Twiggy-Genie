@@ -159,7 +159,7 @@ def check(url, case):
                     result["kind"] == "placed"
                     and len(orders) == 1
                     and orders[0]["items"] == cart["items"],
-                    "checkout failed",
+                    "order placement failed",
                 )
         elapsed = round(1000 * (time.perf_counter() - start))
         cost = (

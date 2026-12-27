@@ -12,8 +12,6 @@ for name in (
     "RENDER_EXTERNAL_HOSTNAME",
     "GEMINI_API_KEY",
     "GROQ_API_KEY",
-    "STRIPE_SECRET_KEY",
-    "STRIPE_WEBHOOK_SECRET",
 ):
     os.environ[name] = ""
 

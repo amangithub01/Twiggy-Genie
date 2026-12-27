@@ -85,7 +85,7 @@
   min-width: 0;
 }
 /* The dish details and price share a single, keyboard-accessible cart action. */
-.dsh-root .dsh-body .dish-purchase {
+.dsh-root .dsh-body .dish-cart-button {
   text-align: left;
   display: flex;
   flex: 1;
@@ -109,16 +109,17 @@
   background: #bf380e;
   color: white;
 }
-.dish-purchase:is(:hover, :focus-visible) .dish-cart-action {
+.dish-cart-button:is(:hover, :focus-visible) .dish-cart-action {
   background: #9f2d0c;
 }
 .dish-cart-action[data-saved="true"] {
   background: #276039;
 }
-.dish-purchase:is(:hover, :focus-visible) .dish-cart-action[data-saved="true"] {
+.dish-cart-button:is(:hover, :focus-visible)
+  .dish-cart-action[data-saved="true"] {
   background: #194627;
 }
-.dsh-root .dish-purchase[aria-disabled="true"] {
+.dsh-root .dish-cart-button[aria-disabled="true"] {
   cursor: wait;
 }
 .dish-source {

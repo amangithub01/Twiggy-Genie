@@ -80,7 +80,6 @@ class Preview(Cart):
 
 
 class Receipt(Cart):
-    qr_demo_paid: bool = False
     order_id: str
     created: float
     status: str
@@ -299,8 +298,14 @@ def receipt(o):
         if o.cancelled
         else STAGES[min(4, max(0, int((time() - o.created) / 30)))]
     )
+    # Read only the cart fields in historical snapshots. Extra fields stay in
+    # storage, while operational fields always come from the current order row.
     return Receipt(
-        **o.summary, order_id=o.id, status=status, created=o.created, address=o.address
+        **Cart.model_validate(o.summary).model_dump(),
+        order_id=o.id,
+        status=status,
+        created=o.created,
+        address=o.address,
     )
 
 

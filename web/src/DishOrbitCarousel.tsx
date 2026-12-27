@@ -751,7 +751,7 @@ export function DishOrbitCarousel({
                 >
                   <button
                     type="button"
-                    className="dsh-btn dish-purchase"
+                    className="dsh-btn dish-cart-button"
                     disabled={i !== index || moving}
                     aria-disabled={adding}
                     aria-describedby={"dish-facts-" + d.id}

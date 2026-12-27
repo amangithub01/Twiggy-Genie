@@ -13,7 +13,7 @@ def check_featured_cart(browser, url):
     )
     page.goto(url, wait_until="domcontentloaded")
     card = page.locator('.dsh-body[aria-hidden="false"]')
-    action = card.locator(".dish-purchase")
+    action = card.locator(".dish-cart-button")
     expect(action).to_be_visible(timeout=30000)
     expect(page.get_by_label("Read dish aloud")).to_have_count(0)
     empty = page.get_by_role("button", name="Your cart, 0 items", exact=True)

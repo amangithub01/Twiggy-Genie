@@ -4,7 +4,7 @@
     "passed": 35,
     "constraint_violations": 0,
     "avg_tools": 2.73,
-    "avg_ms": 472,
+    "avg_ms": 1892,
     "cost_usd": 0,
     "modes": [
       "local",
@@ -25,7 +25,7 @@
         "preview_order",
         "place_order"
       ],
-      "ms": 633,
+      "ms": 1045,
       "cost_usd": 0,
       "modes": [
         "local",
@@ -45,7 +45,7 @@
         "preview_order",
         "place_order"
       ],
-      "ms": 630,
+      "ms": 1251,
       "cost_usd": 0,
       "modes": [
         "local",
@@ -64,7 +64,7 @@
         "search_restaurants",
         "search_restaurants"
       ],
-      "ms": 485,
+      "ms": 861,
       "cost_usd": 0,
       "modes": [
         "local"
@@ -79,7 +79,7 @@
       "tools": [
         "view_cart"
       ],
-      "ms": 113,
+      "ms": 193,
       "cost_usd": 0,
       "modes": [
         "local"
@@ -100,7 +100,7 @@
         "search_restaurants",
         "search_restaurants"
       ],
-      "ms": 646,
+      "ms": 504,
       "cost_usd": 0,
       "modes": [
         "local"
@@ -116,7 +116,7 @@
         "view_cart",
         "search_restaurants"
       ],
-      "ms": 236,
+      "ms": 432,
       "cost_usd": 0,
       "modes": [
         "rules"
@@ -132,7 +132,7 @@
         "view_cart",
         "search_restaurants"
       ],
-      "ms": 215,
+      "ms": 967,
       "cost_usd": 0,
       "modes": [
         "rules"
@@ -151,7 +151,7 @@
         "preview_order",
         "place_order"
       ],
-      "ms": 500,
+      "ms": 1247,
       "cost_usd": 0,
       "modes": [
         "local",
@@ -168,7 +168,7 @@
         "view_cart",
         "search_restaurants"
       ],
-      "ms": 220,
+      "ms": 1075,
       "cost_usd": 0,
       "modes": [
         "local"
@@ -185,7 +185,7 @@
         "search_restaurants",
         "search_restaurants"
       ],
-      "ms": 427,
+      "ms": 4253,
       "cost_usd": 0,
       "modes": [
         "local"
@@ -200,7 +200,7 @@
       "tools": [
         "view_cart"
       ],
-      "ms": 79,
+      "ms": 2379,
       "cost_usd": 0,
       "modes": [
         "rules"
@@ -217,7 +217,7 @@
         "search_restaurants",
         "search_restaurants"
       ],
-      "ms": 493,
+      "ms": 22805,
       "cost_usd": 0,
       "modes": [
         "local"
@@ -233,7 +233,7 @@
         "view_cart",
         "search_restaurants"
       ],
-      "ms": 232,
+      "ms": 5364,
       "cost_usd": 0,
       "modes": [
         "rules"
@@ -249,7 +249,7 @@
         "view_cart",
         "search_restaurants"
       ],
-      "ms": 241,
+      "ms": 6613,
       "cost_usd": 0,
       "modes": [
         "rules"
@@ -271,7 +271,7 @@
         "search_restaurants",
         "search_restaurants"
       ],
-      "ms": 507,
+      "ms": 571,
       "cost_usd": 0,
       "modes": [
         "local"
@@ -287,7 +287,7 @@
         "view_cart",
         "search_restaurants"
       ],
-      "ms": 188,
+      "ms": 1228,
       "cost_usd": 0,
       "modes": [
         "local"
@@ -304,7 +304,7 @@
         "search_restaurants",
         "search_restaurants"
       ],
-      "ms": 376,
+      "ms": 658,
       "cost_usd": 0,
       "modes": [
         "local"
@@ -319,7 +319,7 @@
       "tools": [
         "view_cart"
       ],
-      "ms": 103,
+      "ms": 77,
       "cost_usd": 0,
       "modes": [
         "rules"
@@ -336,7 +336,7 @@
         "search_restaurants",
         "search_restaurants"
       ],
-      "ms": 638,
+      "ms": 355,
       "cost_usd": 0,
       "modes": [
         "local"
@@ -355,7 +355,7 @@
         "search_restaurants",
         "search_restaurants"
       ],
-      "ms": 1911,
+      "ms": 259,
       "cost_usd": 0,
       "modes": [
         "rules"
@@ -371,7 +371,7 @@
         "view_cart",
         "search_restaurants"
       ],
-      "ms": 269,
+      "ms": 861,
       "cost_usd": 0,
       "modes": [
         "rules"
@@ -390,7 +390,7 @@
         "preview_order",
         "place_order"
       ],
-      "ms": 457,
+      "ms": 2249,
       "cost_usd": 0,
       "modes": [
         "local",
@@ -407,7 +407,7 @@
         "view_cart",
         "search_restaurants"
       ],
-      "ms": 197,
+      "ms": 1781,
       "cost_usd": 0,
       "modes": [
         "local"
@@ -424,7 +424,7 @@
         "search_restaurants",
         "search_restaurants"
       ],
-      "ms": 564,
+      "ms": 4231,
       "cost_usd": 0,
       "modes": [
         "local"
@@ -439,7 +439,7 @@
       "tools": [
         "view_cart"
       ],
-      "ms": 364,
+      "ms": 454,
       "cost_usd": 0,
       "modes": [
         "rules"
@@ -456,7 +456,7 @@
         "search_restaurants",
         "search_restaurants"
       ],
-      "ms": 566,
+      "ms": 1349,
       "cost_usd": 0,
       "modes": [
         "local"
@@ -472,7 +472,7 @@
         "view_cart",
         "search_restaurants"
       ],
-      "ms": 381,
+      "ms": 390,
       "cost_usd": 0,
       "modes": [
         "rules"
@@ -488,7 +488,7 @@
         "view_cart",
         "search_restaurants"
       ],
-      "ms": 711,
+      "ms": 433,
       "cost_usd": 0,
       "modes": [
         "rules"
@@ -510,7 +510,7 @@
         "search_restaurants",
         "search_restaurants"
       ],
-      "ms": 939,
+      "ms": 1313,
       "cost_usd": 0,
       "modes": [
         "local"
@@ -526,7 +526,7 @@
         "view_cart",
         "search_restaurants"
       ],
-      "ms": 379,
+      "ms": 538,
       "cost_usd": 0,
       "modes": [
         "local"
@@ -543,7 +543,7 @@
         "search_restaurants",
         "search_restaurants"
       ],
-      "ms": 523,
+      "ms": 890,
       "cost_usd": 0,
       "modes": [
         "local"
@@ -558,7 +558,7 @@
       "tools": [
         "view_cart"
       ],
-      "ms": 137,
+      "ms": 307,
       "cost_usd": 0,
       "modes": [
         "rules"
@@ -575,7 +575,7 @@
         "search_restaurants",
         "search_restaurants"
       ],
-      "ms": 594,
+      "ms": 1471,
       "cost_usd": 0,
       "modes": [
         "local"
@@ -594,7 +594,7 @@
         "search_restaurants",
         "search_restaurants"
       ],
-      "ms": 314,
+      "ms": 693,
       "cost_usd": 0,
       "modes": [
         "rules"
@@ -610,7 +610,7 @@
         "view_cart",
         "search_restaurants"
       ],
-      "ms": 411,
+      "ms": 313,
       "cost_usd": 0,
       "modes": [
         "rules"
@@ -629,7 +629,7 @@
         "preview_order",
         "place_order"
       ],
-      "ms": 1247,
+      "ms": 1090,
       "cost_usd": 0,
       "modes": [
         "local",
@@ -646,7 +646,7 @@
         "view_cart",
         "search_restaurants"
       ],
-      "ms": 1200,
+      "ms": 385,
       "cost_usd": 0,
       "modes": [
         "local"
@@ -663,7 +663,7 @@
         "search_restaurants",
         "search_restaurants"
       ],
-      "ms": 297,
+      "ms": 1727,
       "cost_usd": 0,
       "modes": [
         "local"
@@ -678,7 +678,7 @@
       "tools": [
         "view_cart"
       ],
-      "ms": 77,
+      "ms": 678,
       "cost_usd": 0,
       "modes": [
         "rules"
@@ -695,7 +695,7 @@
         "search_restaurants",
         "search_restaurants"
       ],
-      "ms": 392,
+      "ms": 2380,
       "cost_usd": 0,
       "modes": [
         "local"

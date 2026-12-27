@@ -331,18 +331,6 @@
   vertical-align: middle;
   color: #76736c;
 }
-.stripe {
-  padding: 10px 18px;
-  border-radius: 10px;
-  color: white;
-  background: #5841d8;
-  margin-top: 10px;
-  font-weight: 600;
-}
-.stripe:hover {
-  color: white;
-  background: #392ba1;
-}
 .speechHint {
   font-size: 14px;
   display: flex;

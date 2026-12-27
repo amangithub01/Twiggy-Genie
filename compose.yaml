@@ -3,11 +3,8 @@ services:
     build: .
     restart: unless-stopped
     environment:
-      PUBLIC_BASE_URL: https://${SITE_DOMAIN:?Set SITE_DOMAIN in .env}
-      ALLOWED_HOSTS: ${SITE_DOMAIN}
+      ALLOWED_HOSTS: ${SITE_DOMAIN:?Set SITE_DOMAIN in .env}
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL to a persistent PostgreSQL URL}
-      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
-      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-20b}
       GROQ_INPUT_USD_PER_MILLION: ${GROQ_INPUT_USD_PER_MILLION:-}

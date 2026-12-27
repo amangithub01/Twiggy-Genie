@@ -141,11 +141,28 @@ def test_expiration(c):
     )
 
 
+def test_order_history_tolerates_older_snapshots(c):
+    call(c, "add_to_cart", dish_id="D0001")
+    order = call(
+        c, "place_order", confirmation_id=call(c, "preview_order")["confirmation_id"]
+    )
+    oid = order["order_id"]
+    with Session(engine) as s, s.begin():
+        row = s.get(Order, oid)
+        row.summary = {**row.summary, "legacy_flag": True, "status": "STALE"}
+    tracked = call(c, "track_order", order_id=oid)
+    assert tracked == order
+    assert c.get("/api/me").json()["orders"] == [tracked]
+    with Session(engine) as s:
+        assert s.get(Order, oid).summary["legacy_flag"] is True
+
+
 def test_status(c):
     call(c, "add_to_cart", dish_id="D0001")
     oid = call(
         c, "place_order", confirmation_id=call(c, "preview_order")["confirmation_id"]
     )["order_id"]
+    assert call(c, "track_order", order_id=oid)["status"] == "PLACED"
     for seconds, expected in [
         (32, "ACCEPTED"),
         (63, "PREPARING"),
@@ -341,135 +358,6 @@ def test_active_cart_item_and_reset(c):
     }
 
 
-def confirmed_order(c):
-    call(c, "add_to_cart", dish_id="D0001")
-    return call(
-        c, "place_order", confirmation_id=call(c, "preview_order")["confirmation_id"]
-    )["order_id"]
-
-
-def test_stripe_disabled_and_cancelled(c, monkeypatch):
-    oid = confirmed_order(c)
-    monkeypatch.setenv("PUBLIC_BASE_URL", "http://127.0.0.1:8000")
-    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_live_disabled")
-    assert not c.get("/api/me").json()["stripe"]["enabled"]
-    assert c.post("/api/stripe/checkout", json={"order_id": oid}).status_code == 503
-    call(c, "cancel_order", order_id=oid)
-    assert c.post("/api/stripe/checkout", json={"order_id": oid}).status_code == 400
-
-
-def test_stripe_amount_isolation_replay(c, monkeypatch):
-    from types import SimpleNamespace
-
-    import payments
-
-    oid = confirmed_order(c)
-    other = token(c)
-    session = SimpleNamespace(
-        id="cs_test_" + oid,
-        client_reference_id=oid,
-        livemode=False,
-        currency="inr",
-        mode="payment",
-        amount_total=34300,
-        status="open",
-        payment_status="unpaid",
-        url="https://checkout.stripe.com/c/pay/fake",
-    )
-    calls = []
-
-    def create(params, options):
-        calls.append(params)
-        assert oid in options["idempotency_key"]
-        return session
-
-    gateway = SimpleNamespace(create=create, retrieve=lambda sid: session)
-    monkeypatch.setattr(payments, "client", lambda: gateway)
-    monkeypatch.setenv("PUBLIC_BASE_URL", "https://example.org")
-    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_example")
-    body = {"order_id": oid, "total": 1}
-    assert c.post("/api/stripe/checkout", json=body, headers=other).status_code == 400
-    for _ in range(2):
-        assert call(c, "stripe/checkout", **body)["url"] == session.url
-    assert (
-        len(calls) == 1
-        and calls[0]["line_items"][0]["price_data"]["unit_amount"] == 34300
-    )
-    assert calls[0]["metadata"]["application"] == "twiggy_genie"
-    session.url = "https://example.org/redirect"
-    assert c.post("/api/stripe/checkout", json=body).status_code == 400
-    check = {"session_id": session.id}
-    assert not call(c, "stripe/verify", **check)["paid"]
-    assert c.post("/api/stripe/verify", json=check, headers=other).status_code == 400
-    session.status = "complete"
-    session.payment_status = "paid"
-    session.amount_total = 1
-    assert c.post("/api/stripe/verify", json=check).status_code == 400
-    session.amount_total = 34300
-    assert call(c, "stripe/verify", **check)["paid"]
-    assert oid in c.get("/api/me").json()["stripe"]["paid"]
-    assert c.post("/api/payments/qr/confirm", json={"order_id": oid}).status_code == 400
-    assert c.post("/api/stripe/checkout", json=body).status_code == 400
-
-
-def test_signed_stripe_events(c, monkeypatch):
-    import hashlib
-    import hmac
-    import json
-
-    from payments import Payment
-
-    oid = confirmed_order(c)
-    sid = "cs_test_" + oid
-    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", "mocksecret")
-    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_example")
-    monkeypatch.setenv("PUBLIC_BASE_URL", "https://example.org")
-    event = {
-        "object": "event",
-        "type": "checkout.session.completed",
-        "data": {
-            "object": {
-                "object": "checkout.session",
-                "id": sid,
-                "metadata": {"application": "twiggy_genie"},
-                "client_reference_id": oid,
-                "amount_total": 34300,
-                "currency": "inr",
-                "mode": "payment",
-                "status": "complete",
-                "payment_status": "paid",
-                "livemode": False,
-            }
-        },
-    }
-    body = json.dumps(event)
-    ts = int(time.time())
-    signature = hmac.new(
-        b"mocksecret", f"{ts}.{body}".encode(), hashlib.sha256
-    ).hexdigest()
-    assert c.post("/api/stripe/webhook", content=body).status_code == 400
-    early = c.post(
-        "/api/stripe/webhook",
-        content=body,
-        headers={"stripe-signature": f"t={ts},v1={signature}"},
-    )
-    assert early.status_code == 503
-    assert oid not in c.get("/api/me").json()["stripe"]["paid"]
-    with Session(engine) as s, s.begin():
-        s.add(Payment(user_id=s.get(Order, oid).user_id, order_id=oid, session_id=sid))
-    for _ in range(2):
-        assert (
-            c.post(
-                "/api/stripe/webhook",
-                content=body,
-                headers={"stripe-signature": f"t={ts},v1={signature}"},
-            ).status_code
-            == 200
-        )
-    assert oid in c.get("/api/me").json()["stripe"]["paid"]
-    assert c.post("/api/payments/qr/confirm", json={"order_id": oid}).status_code == 400
-
-
 def test_menu_photos_cover_catalogue():
     import json
 
@@ -566,166 +454,6 @@ def test_delivery_pin_affects_distance_preview_and_tracking(c):
     assert tracked["items"][0]["distance_km"] == updated["distance_km"]
     assert tracked["address"] == "12 Test Lane, Bengaluru"
     assert "lat" not in tracked["items"][0]
-
-
-def test_stripe_origin_and_configuration(c, monkeypatch):
-    import payments
-
-    oid = confirmed_order(c)
-    for key in (
-        "PUBLIC_BASE_URL",
-        "RENDER_EXTERNAL_URL",
-        "RENDER_EXTERNAL_HOSTNAME",
-        "STRIPE_SECRET_KEY",
-    ):
-        monkeypatch.delenv(key, raising=False)
-
-    def missing(reason):
-        response = c.post("/api/stripe/checkout", json={"order_id": oid})
-        assert response.status_code == 503 and reason in response.json()["detail"]
-        assert not c.get("/api/me").json()["stripe"]["enabled"]
-
-    missing("STRIPE_SECRET_KEY")
-    monkeypatch.setenv("STRIPE_SECRET_KEY", " rk_test_example ")
-    assert payments.settings() == ("rk_test_example", "http://127.0.0.1:8000")
-    monkeypatch.setenv("RENDER_EXTERNAL_HOSTNAME", "example.onrender.com")
-    assert payments.settings()[1] == "https://example.onrender.com"
-    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://test.onrender.com/")
-    monkeypatch.setenv("PUBLIC_BASE_URL", " ")
-    assert payments.settings()[1] == "https://test.onrender.com"
-    monkeypatch.setenv("PUBLIC_BASE_URL", " https://example.com/// ")
-    assert payments.settings()[1] == "https://example.com"
-    for url in (
-        "http://example.com",
-        "https://example.com/extra",
-        "https://a@b",
-        "https://[invalid",
-        "https://example.com:port",
-        "https://test?foo=test",
-        "https://example.com#test",
-    ):
-        monkeypatch.setenv("PUBLIC_BASE_URL", url)
-        missing("PUBLIC_BASE_URL")
-
-
-@pytest.mark.parametrize("kind", ["input", "auth", "restricted", "network"])
-def test_stripe_error_preserves_reason_and_redacts_secrets(
-    c, monkeypatch, caplog, kind
-):
-    from types import SimpleNamespace
-
-    import stripe
-
-    import payments
-
-    key = "rk_test_" + "fixture"
-    monkeypatch.setenv("STRIPE_SECRET_KEY", key)
-    monkeypatch.setenv("PUBLIC_BASE_URL", "https://demo.example/")
-    oid = confirmed_order(c)
-    reasons = {
-        "input": (
-            stripe.InvalidRequestError(
-                "Unsupported currency", "currency", code="currency_invalid"
-            ),
-            "Unsupported currency",
-        ),
-        "auth": (
-            stripe.AuthenticationError(
-                "Invalid API Key provided: sk_test_abcdef******AA"
-            ),
-            "Invalid API Key",
-        ),
-        "restricted": (
-            stripe.PermissionError("Permission denied for " + key + " on acct_1234"),
-            "Permission denied",
-        ),
-        "network": (
-            stripe.APIConnectionError(
-                "TLS certificate verification failed (Network error: internal host)"
-            ),
-            "certificate verification failed",
-        ),
-    }
-    exc, reason = reasons[kind]
-
-    def fail(params, options):
-        assert params["allowed_payment_method_types"] == ["card"]
-        assert "payment_method_types" not in params
-        assert (
-            params["success_url"]
-            == "https://demo.example/?checkout={CHECKOUT_SESSION_ID}"
-        )
-        assert params["cancel_url"] == "https://demo.example/?checkout=cancel"
-        raise exc
-
-    monkeypatch.setattr(payments, "client", lambda: SimpleNamespace(create=fail))
-    response = c.post("/api/stripe/checkout", json={"order_id": oid})
-    assert response.status_code == 502
-    for text in (response.json()["detail"], caplog.text):
-        assert reason in text and type(exc).__name__ in text
-        assert all(
-            v not in text for v in (key, "acct_1234", "sk_test_abcdef", "internal host")
-        )
-    assert call(c, "payments/qr/confirm", order_id=oid)["method"] == "qr_demo"
-
-
-def test_qr_isolation_cancellation_and_replay(c):
-    other = token(c)
-    path = "/api/payments/qr/confirm"
-    oid = confirmed_order(c)
-    body = {"order_id": oid, "amount": 1}
-    assert c.post(path, json=body, headers=other).status_code == 400
-    assert not call(c, "track_order", order_id=oid)["qr_demo_paid"]
-    for _ in range(2):
-        assert c.post(path, json=body).json() == {
-            "method": "qr_demo",
-            "order_id": oid,
-            "amount": 343,
-        }
-    assert call(c, "track_order", order_id=oid)["qr_demo_paid"]
-    me = c.get("/api/me").json()
-    assert me["orders"][0]["qr_demo_paid"] and not me["stripe"]["paid"]
-    assert c.post("/api/stripe/checkout", json=body).status_code == 400
-    cancelled = confirmed_order(c)
-    call(c, "cancel_order", order_id=cancelled)
-    assert c.post(path, json={"order_id": cancelled}).status_code == 400
-
-
-def test_qr_switch_closes_abandoned_stripe_checkout(c, monkeypatch):
-    from types import SimpleNamespace
-
-    import payments
-
-    oid = confirmed_order(c)
-    session = SimpleNamespace(
-        id="cs_test_" + oid,
-        livemode=False,
-        client_reference_id=oid,
-        currency="inr",
-        mode="payment",
-        amount_total=34300,
-        status="open",
-        payment_status="unpaid",
-        url="https://checkout.stripe.com/c/pay/fake",
-    )
-
-    def expire(sid):
-        assert sid == session.id
-        session.status = "expired"
-        return session
-
-    gateway = SimpleNamespace(
-        create=lambda params, options: session,
-        retrieve=lambda sid: session,
-        expire=expire,
-    )
-    monkeypatch.setattr(payments, "client", lambda: gateway)
-    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_example")
-    monkeypatch.setenv("PUBLIC_BASE_URL", "https://demo.example/")
-    call(c, "stripe/checkout", order_id=oid)
-    assert call(c, "payments/qr/confirm", order_id=oid)["method"] == "qr_demo"
-    assert session.status == "expired"
-    assert not c.get("/api/me").json()["stripe"]["paid"]
 
 
 def assert_grounded_options(reply, *, diet="veg", allergen=None, budget=500):

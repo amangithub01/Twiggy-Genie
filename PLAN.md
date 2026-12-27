@@ -8,15 +8,15 @@ Build one complete path that works from both a chat conversation and a separate 
 | --- | --- | --- |
 | 1. Inspect the data | IDs survive import. The database has 120 restaurants and 3,000 dishes. | Complete with official v1 archive |
 | 2. Build commerce | Different users see different carts. Server rejects allergy, diet and closed-restaurant conflicts. | Tested |
-| 3. Publish the eight MCP tools locally | Tool discovery, typed arguments and checkout over an independent HTTP client | Tested |
+| 3. Publish the eight MCP tools locally | Tool discovery, typed arguments and order confirmation over an independent HTTP client | Tested |
 | 4. Connect the assistant | Web chat uses the SDK, asks questions, proposes edits and waits for consent | Local, Groq and Gemini exercised. |
-| 5. Add the web experience | Watch the trace, cart, approvals and order timeline on desktop and mobile | Browser checkout tested. Test microphone and speech on your device. |
+| 5. Add the web experience | Watch the trace, cart, approvals and order timeline on desktop and mobile | Browser order review and microphone input tested. |
 | 6. Evaluate | Run all 40 requests. Record misses and add regression tests. | 35 met the local checks, 5 blocked due to catalogue gaps |
 | 7. Release | Public repository, HTTPS host, persistent database, live MCP smoke test and anonymous walkthrough | Live MCP checked. Final walkthrough and submission remain. |
 
 ## Remaining work in priority order
 
-1. Run the ZIP locally and reproduce the demo in the README. Read the eight tools and the confirmation code. Modify a small feature yourself and add a test. Record real development commits and AI assistance.
+1. Build and run the app locally and reproduce the demo in the README. Read the eight tools and the confirmation code. Modify a small feature yourself and add a test. Record real development commits and AI assistance.
 2. Compare local and hosted evaluations. Explain the difference between constraint violations and catalogue gaps.
 3. Keep Render and PostgreSQL available through 31 January. Check usage limits and verify the public URL from a fresh browser.
 4. Before 27 December, 11:59 PM IST, review the public repository and history for secrets, verify both links in incognito and prepare the three-line summary. The competition page says the links lock after submission. Reserve time to test before submitting.
@@ -41,7 +41,7 @@ A model can misunderstand a question. The database knows which user owns the car
 
 **How does the agent decide when to ask?**
 
-“Make it two” has a clear meaning with one current line. With zero or multiple lines, ask which dish. A missing safe match is another reason to stop. A preview changes no order state. A positive response advances checkout and high-value orders need a second affirmative turn.
+“Make it two” has a clear meaning with one current line. With zero or multiple lines, ask which dish. A missing safe match is another reason to stop. A preview changes no order state. A positive response confirms the order and high-value orders need a second affirmative turn.
 
 **What went wrong during evaluation?**
 
