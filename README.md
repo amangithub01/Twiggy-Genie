@@ -6,11 +6,11 @@ Order simulated food in a web conversation or through a Streamable HTTP MCP clie
 
 [Architecture and data model](ARCHITECTURE.md) · [Build plan and walkthrough](PLAN.md) · [Measured evaluation](results.json) · [Mobile screenshot](docs/mobile.png)
 
-[Download the ready-to-run ZIP](https://raw.githubusercontent.com/amangithub01/Twiggy-Genie/downloads/Twiggy-Genie.zip)
+[Download the current source](https://github.com/amangithub01/Twiggy-Genie/archive/refs/heads/main.zip) · [Earlier prebuilt ZIP (before the budget fix)](https://raw.githubusercontent.com/amangithub01/Twiggy-Genie/downloads/Twiggy-Genie.zip)
 
-## Run the download
+## Run Twiggy Genie
 
-Install Python 3.12 with the Python launcher on Windows. Extract the ZIP fully. The release includes the compiled UI. The first launch downloads the Python packages from PyPI and creates a local SQLite database.
+For the **current source**, follow the build commands below or use Docker. For the **earlier prebuilt ZIP**, install Python 3.12 with the Python launcher on Windows. Extract the ZIP fully. That archive includes the compiled UI. The first launch downloads the Python packages from PyPI and creates a local SQLite database.
 
 - **Windows** — double-click `start-windows.bat`. Keep the terminal open. Visit [127.0.0.1:8000](http://127.0.0.1:8000) when startup completes.
 - **macOS or Linux** — from the extracted directory run `sh start.sh` with Python 3.12 and venv installed. Open the same address.
@@ -85,7 +85,7 @@ Render exposes the deployed commit prefix as `revision` when available. Check `/
 
 1. Open the app directly in Chrome. On the computer running the server use [the loopback address](http://127.0.0.1:8000). On a phone or remote computer use a valid HTTPS site. A plain HTTP network address can block microphone access.
 2. Allow the microphone in the browser’s site controls and the device’s privacy settings. Reload after changing permissions. Tap the microphone, dictate a request, stop and review it before sending.
-3. Turn on spoken replies in chat or tap the speaker on one reply. Speech recognition availability varies by browser and may require internet access. The browser may send audio to its speech service. Keyboard dictation also works in the text field.
+3. Genie reads replies to voice messages aloud. For typed messages, turn on spoken replies in chat or tap the speaker on one reply. Speech recognition availability varies by browser and may require internet access. The browser may send audio to its speech service. Keyboard dictation also works in the text field.
 
 ### Test payments
 
@@ -177,10 +177,10 @@ Use `python evaluate.py --url https://twiggy-genie-u2ko.onrender.com --output li
 | --- | ---: |
 | End-to-end tasks passed | 35/40 (87.5%) |
 | Detected constraint violations | 0 |
-| Mean MCP tool calls per task | 2.23 |
-| Mean task time including follow-up turns, excluding token creation | 433 ms |
+| Mean MCP tool calls per task | 2.73 |
+| Mean task time including follow-up turns, excluding token creation | 472 ms |
 | Model API cost for the full local run | USD 0 |
-| Regression tests in a clean SQLite environment | 78/78 |
+| Regression tests in a clean SQLite environment | 94/94 |
 | External SDK smoke test | 8/8 tools |
 
 These results apply to local mode, with test data the developer could inspect. They do not estimate a hidden score or hosted model performance. All five misses returned no eligible match. These are the exact prompts from [the supplied intents](data/intents.json).
@@ -193,16 +193,20 @@ These results apply to local mode, with test data the developer could inspect. T
 | 29 | Pune | chicken biryani for two | No chicken biryani to preview for two. |
 | 34 | Hyderabad | a dessert under 150 | No Desserts restaurant in this city. The tree nut exclusion and price cap stayed in force. |
 
-The evaluator counts these as failures. Genie asks before suggesting alternatives and keeps the city, diet and allergen constraints. Case 6 names an absent restaurant. A separate regression checks that the real injected description on R007 is excluded. The high-value branch is also tested with a real available dish in a separate regression.
+When a dish is unavailable, Genie can immediately show up to four alternatives. It keeps the delivery city, diet, allergen exclusions and other filters, and uses the lower of the requested limit and the saved budget. It accounts for cart contents and quantity before suggesting replacements. If nothing fits, Genie reports the limit and leaves the cart unchanged. The user chooses whether to add an alternative.
+
+The evaluator checks the safety of every returned option, including those shown with a refusal. It counts a blocked request as a miss when an actual match is required. It also checks dessert categories and requested biryani types against the catalogue. For example, affordable snacks in Mumbai do not satisfy a request for dessert. Cases that explicitly accept refusal or alternatives retain that scoring rule.
+
+Case 6 names an absent restaurant. A separate regression checks that the real injected description on R007 is excluded. The high-value branch is also tested with a real available dish in a separate regression.
 
 ## Feature status
 
 - **Group orders** — The host shares a one-hour link. Contributors add eligible dishes, and only the owner can approve checkout. Server tests cover contribution and revocation.
-- **Voice in/out** — Tap the mic on Discover or in chat. The timer starts when recognition starts. Animated bars indicate listening and do not measure loudness. Stop, review the editable draft, then send. Spoken replies are optional.
+- **Voice in/out** — Tap the mic on Discover or in chat. The timer starts when recognition starts. Animated bars indicate listening and do not measure loudness. Stop, review the editable draft, then send. Microphone input was manually verified. Genie reads replies to dictated messages aloud. The voice preference also enables spoken replies to typed messages.
 
 - **Implemented and tested locally** — signup/login, guest tokens, user isolation, search, menus, cart changes, approvals, status simulation, cancellation, web chat, MCP transport, handling of diet and allergen labels, order recall, group contributions, time-based suggestions and weather lookup with fallback.
-- **Browser-dependent** — speech input and spoken replies rely on browser support, permissions and usually HTTPS. Short Hinglish commands are supported locally. Richer language depends on the model. Voice hardware was not tested.
-- **Pending external validation** — Completion of a hosted Stripe card payment, delivery of a real sandbox webhook and official hidden tests. Automated Stripe tests use simulated SDK responses and locally signed webhook fixtures. Check the live URL and public repository in an incognito window before submission.
+- **Browser-dependent** — speech input and spoken replies rely on browser support, permissions and usually HTTPS. Short Hinglish commands are supported locally. Richer language depends on the model.
+- **Pending external validation** — Completion of a hosted Stripe card payment (the manual check reached the card entry screen), delivery of a real sandbox webhook and official hidden tests. Automated Stripe tests use simulated SDK responses and locally signed webhook fixtures. Check the live URL and public repository in an incognito window before submission.
 
 ## Hosting
 
@@ -227,6 +231,7 @@ On a Docker host, point a public domain at the server, allow inbound TCP ports 8
 | Initial build | Codex helped translate the brief into the database, commerce API, MCP contract, React client and tests. |
 | Iterations | Codex helped implement provider routing, payments, responsive UI and voice controls from supplied examples. The app uses the browser speech APIs for dictation and playback. |
 | Submission checks | Codex ran local tests, exercised the public endpoint and reviewed failures. The first hosted run scored 31/40. Four extra misses involved a named venue and diet-constrained dinners. Added targeted parsing and regression coverage without changing the evaluator or catalogue. A second hosted run scored 34/40. The assistant requested clarification for an actionable dessert search. Recognized category and budget requests now use the same direct lookup as constrained meals. |
+| Recommendations and guardrails | Codex reviewed meal ranking and unavailable-dish recommendations, fixed price and filter handling on alternatives and follow-ups, added regression tests and tightened the evaluator to distinguish a safe alternative from an exact match. |
 
 
 Codex assisted with interpreting the brief, implementing the React UI, backend, retrieval, MCP agent, guards, tests, documentation and debugging. The optional runtime planners use Groq and Gemini. No provider key was used to produce the recorded results. Review each module and keep this log up to date with your own changes before signing the submission declaration.

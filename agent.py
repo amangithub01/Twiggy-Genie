@@ -849,6 +849,27 @@ def alternative_hint(query, cuisine):
     return None
 
 
+def recommendation_limit(spec, profile):
+    """A suggestion must fit both the requested total and the saved budget."""
+    return min(profile["budget"], spec.max_price or profile["budget"])
+
+
+def keep_filters(spec, previous):
+    """More options may narrow the previous search, never loosen its filters."""
+    for field in ("max_price", "max_eta", "max_spice"):
+        old = previous.get(field)
+        if old is not None:
+            setattr(spec, field, min(old, getattr(spec, field) or old))
+    for field in ("min_rating", "min_spice", "quantity"):
+        setattr(spec, field, max(getattr(spec, field), previous.get(field, 0)))
+    spec.exclude_allergens = sorted(
+        set(spec.exclude_allergens).union(previous.get("exclude_allergens", []))
+    )
+    # The supported diets are nested from most to least restrictive.
+    diets = ("jain", "veg", "eggetarian", "nonveg", None)
+    spec.diet = min(spec.diet, previous.get("diet"), key=diets.index)
+
+
 async def dialogue(t, p, state, call, metrics):
     def answer(text, kind="reply", **kw):
         return dict(text=text, kind=kind, **kw)
@@ -885,6 +906,12 @@ async def dialogue(t, p, state, call, metrics):
             or other_options
         )
     ):
+        if other_options:
+            refined = interpret(t)
+            keep_filters(refined, alternatives)
+            alternatives = refined.model_dump() | {
+                "action": "find", "query": "", "cuisine": ""
+            }
         t = "suggest food"
     else:
         alternatives = None
@@ -1017,6 +1044,11 @@ async def dialogue(t, p, state, call, metrics):
     if requested is not None:
         return await set_quantity(requested)
     spec = Plan(**alternatives) if alternatives else await plan(t, metrics)
+    if other_options and not alternatives and state.get("preferences"):
+        if isinstance(spec, Tool):
+            spec = interpret(t)
+        spec.action = "find"
+        keep_filters(spec, state["preferences"])
     if isinstance(spec, Tool):
         # Dispatch through this user's MCP client. A model can request a preview
         # but the explicit approval branch above is the only path to place_order.
@@ -1085,23 +1117,18 @@ async def dialogue(t, p, state, call, metrics):
             spec.max_spice = lines[0]["spice_level"] - 1
     state["preferences"] = spec.model_dump()
     args = spec.model_dump(exclude={"quantity", "action"}, exclude_none=True)
-    if spec.max_price:
-        remaining = spec.max_price - (0 if spec.action == "swap" else cart["total"])
-        args["max_price"] = max(0, remaining // spec.quantity)
-    elif spec.action == "find" and not re.search(r"\bfrom ", t):
-        args["max_price"] = p["budget"]
+    args["city"] = p["city"]
     args["dish_only"] = not bool(re.search(r"\bfrom ", t))
+    # Explicit orders can trigger the over-budget approval flow. Recommendations
+    # are capped before the MCP lookup, including when the result set is empty.
+    spent = 0 if spec.action == "swap" else cart["total"]
+    cap = recommendation_limit(spec, p)
+    if spec.max_price:
+        total = cap if spec.action == "find" else spec.max_price
+        args["max_price"] = max(0, total - spent) // spec.quantity
+    elif spec.action == "find":
+        args["max_price"] = cap // spec.quantity
     response = await call("search_restaurants", **args)
-    if (
-        not response["restaurants"]
-        and spec.action == "find"
-        and spec.max_price is None
-        and not spec.query
-        and not spec.cuisine
-        and "max_price" in args
-    ):
-        args.pop("max_price")
-        response = await call("search_restaurants", **args)
     exclude_names = (
         set(state.get("seen_choices", []))
         if (other_options or alternatives)
@@ -1129,10 +1156,8 @@ async def dialogue(t, p, state, call, metrics):
             "action": "find",
             "query": "",
             "cuisine": "",
-            "quantity": 1,
+            "max_price": cap,
         }
-        if alt_spec.get("max_price") is not None and alt_spec["max_price"] < 100:
-            alt_spec["max_price"] = None
         state["alternatives"] = alt_spec
         reason = (
             f"{spec.query.capitalize()} isn’t available in {p['city']} matching your preferences."
@@ -1167,38 +1192,30 @@ async def dialogue(t, p, state, call, metrics):
                 reason + " Nothing was added. Would you like me to show other options?",
                 "blocked",
             )
-        alt_base = {
-            k: v
-            for k, v in alt_spec.items()
-            if k in ("diet", "exclude_allergens", "min_spice", "max_spice", "max_eta", "min_rating")
-            and v is not None
-        }
-        alt_base["max_price"] = alt_spec.get("max_price") or p["budget"]
+        # Only the dish or cuisine may change. Retain every other search filter
+        # and convert the total cap to a per-serving limit, even when it is zero.
+        alt_base = {k: v for k, v in args.items() if k not in ("query", "cuisine")}
+        alt_base["max_price"] = max(0, cap - spent) // spec.quantity
+        alt_base["dish_only"] = True
         alt_choices = []
         hint = alternative_hint(spec.query, spec.cuisine)
-        if hint:
+        # A category-only request has already searched that category. If
+        # the original search was broad, repeating it cannot yield new matches.
+        if hint and spec.query and alt_base["max_price"]:
             hint_res = await call("search_restaurants", **{**alt_base, **hint})
-            alt_choices = pick_choices(hint_res, limit=4)
-        if len(alt_choices) < 4:
-            broad_res = await call(
-                "search_restaurants", **{**alt_base, "query": "", "dish_only": True}
-            )
-            if not broad_res["restaurants"]:
-                broad_res = await call(
-                    "search_restaurants",
-                    **{
-                        k: v
-                        for k, v in alt_base.items()
-                        if k != "max_price"
-                    },
-                    query="",
-                    dish_only=True,
-                )
+            alt_choices = pick_choices(hint_res, limit=4, exclude_id=exclude_id)
+        if (
+            len(alt_choices) < 4
+            and (spec.query or spec.cuisine)
+            and alt_base["max_price"]
+        ):
+            broad_res = await call("search_restaurants", **alt_base)
             seen_alt = {i["name"].split(" (")[0] for i in alt_choices}
             for item_choice in pick_choices(
-                broad_res, limit=4, exclude_names=seen_alt
+                broad_res, limit=4, exclude_names=seen_alt, exclude_id=exclude_id
             ):
-                alt_choices.append(item_choice)
+                if item_choice["name"].split(" (")[0] not in seen_alt:
+                    alt_choices.append(item_choice)
                 if len(alt_choices) >= 4:
                     break
         if alt_choices:
@@ -1209,8 +1226,9 @@ async def dialogue(t, p, state, call, metrics):
                 "blocked",
                 items=alt_choices,
             )
+        detail = f"{reason} " if spec.query else ""
         return answer(
-            reason + " Nothing was added. Would you like me to show other options?",
+            f"{detail}No eligible options fit under ₹{cap} in {p['city']}. Nothing was added.",
             "blocked",
         )
     first = choices[0]

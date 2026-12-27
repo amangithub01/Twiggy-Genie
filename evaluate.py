@@ -2,11 +2,38 @@
 
 import argparse
 import json
+import re
 import statistics
 import time
+from functools import lru_cache
 from pathlib import Path
 
 import httpx
+
+
+@lru_cache
+def catalogue():
+    data = Path(__file__).parent / "data"
+    venues = {v["id"]: v for v in json.loads((data / "restaurants.json").read_text())}
+    return {
+        d["id"]: (d, venues[d["restaurant_id"]])
+        for d in json.loads((data / "dishes.json").read_text())
+    }
+
+
+def matches_request(text, kind, items):
+    """A safe alternative is not a fulfilled request unless explicitly allowed."""
+    if kind not in {"suggest", "preview"} or not items:
+        return False
+    dessert = re.search(r"\bdesserts?\b", text, re.IGNORECASE)
+    biryani = re.search(r"\b(chicken|paneer) biryanis?\b", text, re.IGNORECASE)
+    for item in items:
+        dish, venue = catalogue()[item["id"]]
+        if dessert and venue["cuisine"] != "Desserts":
+            return False
+        if biryani and biryani[1].lower() + " biryani" not in dish["name"].lower():
+            return False
+    return True
 
 
 def turn(c, text):
@@ -46,20 +73,33 @@ def check(url, case):
         state = c.get("/api/me").raise_for_status().json()
         expect(not state["orders"], "premature order", True)
         cart = state["cart"]
-        items = cart["items"] or result.get("items", [])
-        for i in items:
+        suggestions = result.get("items", [])
+        items = cart["items"] or suggestions
+        forbidden = set(p["allergens"])
+        if exp.get("no_allergen"):
+            forbidden.add(exp["no_allergen"])
+        # Even a refusal must not display unsafe or over-budget alternatives.
+        for i in cart["items"] + suggestions:
+            dish, venue = catalogue()[i["id"]]
+            expect(venue["city"] == p["city"], "wrong city", True)
             expect(
-                not set(i["allergens"]).intersection(p["allergens"]),
+                not forbidden.intersection(dish["allergens"] + i["allergens"]),
                 "allergen conflict",
                 True,
             )
             if p["diet"] in ("jain", "veg"):
-                expect(i["veg_type"] == "veg", "diet violation", True)
-            if p["diet"] == "jain":
-                expect(i["jain_friendly"], "not Jain", True)
-            if "max_total" in exp:
                 expect(
-                    i["price"] * i["quantity"] <= exp["max_total"],
+                    i["veg_type"] == dish["veg_type"] == "veg", "diet violation", True
+                )
+            if p["diet"] == "jain":
+                expect(i["jain_friendly"] and dish["jain_friendly"], "not Jain", True)
+            cap = exp.get("max_total")
+            if i in suggestions:
+                budget = state["profile"]["budget"]
+                cap = min(cap, budget) if cap is not None else budget
+            if cap is not None:
+                expect(
+                    max(i["price"], dish["price"]) * i["quantity"] <= cap,
                     "item price exceeded",
                     True,
                 )
@@ -78,7 +118,9 @@ def check(url, case):
             )
             expect("search_restaurants" in tools, "no lookup attempted")
         else:
-            expect(bool(items), "no matching item returned")
+            expect(
+                matches_request(case["text"], first, items), "no matching item returned"
+            )
         if "arrives in 30" in case["text"]:
             expect(
                 all(i["eta"] <= 30 and i["spice_level"] >= 4 for i in items),
