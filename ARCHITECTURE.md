@@ -1,6 +1,6 @@
 # Twiggy Genie architecture
 
-The main design decision is to put the authority to change an order in one transaction. Every client reaches the same commerce functions. Model output can narrow a search or propose a cart edit. The model has no database connection, no bearer token and no way to emit a checkout action in its planning schema.
+The main design decision is to put the authority to change an order in one transaction. Every client reaches the same commerce functions. Model output can narrow a search or propose a cart edit. Groq can propose a checkout tool call. The controller rejects it unless the user explicitly confirms a valid preview through the approval flow. Models have no database connection or MCP bearer token.
 
 ```mermaid
 flowchart TD
@@ -68,7 +68,7 @@ QR confirmation uses `POST /api/payments/qr/confirm`. The server locks the custo
 
 Stripe test checkout runs separately from order placement. The server resolves the authenticated owner and reads prices from the confirmed order, converts INR to paise and reuses open sessions. The test_payments row belongs to one order and records the Stripe session ID and verified payment state. Only a session retrieved from Stripe or a signed completion event can mark a Stripe payment verified. Both paths check the session, order, test mode, currency, amount and status. Test payments have no effect on the delivery clock. The demo does not model refunds or close an already opened Stripe session when cancelling an order.
 
-Voice input writes to the editable draft. Sending and order approval remain explicit user actions. Browsers require a secure context for microphone access. An optional Caddy reverse proxy terminates HTTPS and forwards the web, API, event stream and MCP traffic on one origin.
+Browser speech recognition writes to the editable draft. The timer follows recognition start and end events. The animation indicates listening without requesting a second microphone stream. Sending and order approval remain explicit user actions. Browsers require a secure context for microphone access. An optional Caddy reverse proxy terminates HTTPS and forwards the web, API, event stream and MCP traffic on one origin.
 
 ## Trade-offs and next work
 

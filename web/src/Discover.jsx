@@ -1,3 +1,4 @@
+import { AIVoiceInput, SpeechHint } from "./AIVoiceInput";
 import DishOrbitCarousel from "./DishOrbitCarousel";
 import React, { useState, useEffect, useRef } from "react";
 import {
@@ -11,8 +12,6 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
-  Mic,
-  Square,
   Sparkles,
   MapPin,
   ChevronDown,
@@ -98,19 +97,6 @@ export function covers(venues) {
     used.add(base(d.name));
     return d;
   });
-}
-export function SpeechHint({ sound }) {
-  if (!sound.problem && !sound.listening) return null;
-  return (
-    <div role="status" className="speechHint">
-      {sound.listening
-        ? "Listening… Tap stop, then review and send."
-        : sound.problem}
-      <button onClick={sound.listening ? sound.microphone : sound.dismiss}>
-        {sound.listening ? "Stop" : "Dismiss"}
-      </button>
-    </div>
-  );
 }
 export function Discover({
   me,
@@ -236,6 +222,7 @@ export function Discover({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                if (sound.listening) return sound.microphone();
                 text.trim() ? send(text) : start();
               }}
             >
@@ -249,20 +236,12 @@ export function Discover({
                   sound.listening ? "Listening…" : "Ask Genie for a meal…"
                 }
               />
+              <AIVoiceInput sound={sound} className="talk" />
               <button
-                type="button"
-                className="talk"
-                aria-pressed={sound.listening}
-                aria-label={sound.listening ? "Stop listening" : "Voice input"}
-                onClick={sound.microphone}
+                className="go"
+                aria-label="Send to Genie"
+                disabled={sound.listening}
               >
-                {sound.listening ? (
-                  <Square size={18} fill="currentColor" />
-                ) : (
-                  <Mic size={21} />
-                )}
-              </button>
-              <button className="go" aria-label="Send to Genie">
                 <ArrowUp size={23} />
               </button>
             </form>

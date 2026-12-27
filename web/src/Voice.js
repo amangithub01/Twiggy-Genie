@@ -7,6 +7,7 @@ export function useVoice(text, type, toast) {
   const [voice, setVoice] = useState(
     () => storage.getItem("genie-read") === "yes",
   );
+  const [started, setStarted] = useState(null);
   const [problem, setProblem] = useState("");
   function read(text) {
     const engine = window.speechSynthesis;
@@ -42,12 +43,19 @@ export function useVoice(text, type, toast) {
     const rec = current.current;
     current.current = null;
     rec?.abort();
+    setStarted(null);
     setListening(false);
   }
   function microphone() {
     setProblem("");
     if (current.current) {
-      current.current.stop();
+      const active = current.current;
+      if (!started) return stop();
+      try {
+        active.stop();
+      } catch {
+        stop();
+      }
       return;
     }
     if (!window.isSecureContext)
@@ -66,6 +74,9 @@ export function useVoice(text, type, toast) {
       rec.continuous = true;
       rec.interimResults = true;
       rec.lang = "en-IN";
+      rec.onstart = () => {
+        if (current.current === rec) setStarted(performance.now());
+      };
       rec.onresult = (e) => {
         if (current.current === rec)
           type(
@@ -78,6 +89,7 @@ export function useVoice(text, type, toast) {
       rec.onend = () => {
         if (current.current === rec) {
           current.current = null;
+          setStarted(null);
           setListening(false);
         }
       };
@@ -100,8 +112,8 @@ export function useVoice(text, type, toast) {
         );
         stop();
       };
-      rec.start();
       setListening(true);
+      rec.start();
     } catch {
       stop();
       setProblem(
@@ -121,6 +133,7 @@ export function useVoice(text, type, toast) {
     toggle,
     voice,
     listening,
+    started,
     microphone,
     stop,
     problem,

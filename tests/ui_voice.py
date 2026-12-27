@@ -12,16 +12,43 @@ def check(page, url):
     # Supply recognition events only. Do not stub any chat or commerce requests.
     page.add_init_script("""
     window.SpeechRecognition = class {
-      start() {this.onresult({results: [[{transcript: window.nextTranscript}]]}); this.onend()}
+      start() {
+        if (window.deny) return this.onerror({error: 'not-allowed'});
+        this.onstart();
+        this.onresult({results: [[{transcript: window.nextTranscript}]]});
+      }
+      stop() {this.onend()}
       abort() {}
     };
     """)
+    page.set_viewport_size({"width": 375, "height": 800})
+    page.goto(url.rstrip("/") + "/#home", wait_until="domcontentloaded")
+    mic = page.get_by_role("button", name="Voice input")
+    expect(mic).to_be_visible(timeout=45000)
+    page.evaluate("window.deny=true")
+    mic.click()
+    expect(page.get_by_text("Allow microphone access", exact=False)).to_be_visible()
+    page.get_by_role("button", name="Dismiss").click()
+    page.evaluate("window.deny=false; window.nextTranscript='Find lunch'")
+    mic.click()
+    expect(page.get_by_role("timer")).to_have_text("00:01", timeout=4000)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.get_by_role("button", name="Stop listening").click()
+    expect(page.get_by_role("textbox", name="Ask Genie", exact=True)).to_have_value(
+        "Find lunch"
+    )
+    page.get_by_role("textbox", name="Ask Genie", exact=True).fill("")
+    page.set_viewport_size({"width": 1280, "height": 900})
     page.goto(url.rstrip("/") + "/#chat", wait_until="domcontentloaded")
     page.set_default_timeout(50000)
 
     def speak(text):
         page.evaluate("(t) => window.nextTranscript=t", text)
         page.get_by_role("button", name="Voice input").click()
+        expect(page.locator(".voiceWave i")).to_have_count(48)
+        expect(page.get_by_role("button", name="Send message")).to_be_disabled()
+        page.get_by_role("button", name="Stop listening").click()
+        expect(page.get_by_role("timer")).to_have_count(0)
         expect(page.get_by_label("Message Genie")).to_have_value(text)
         start = perf_counter()
         with page.expect_response("**/api/chat") as res:

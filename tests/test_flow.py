@@ -618,7 +618,7 @@ def test_stripe_error_preserves_reason_and_redacts_secrets(
 
     import payments
 
-    key = "rk_test_mycredential"
+    key = "rk_test_" + "fixture"
     monkeypatch.setenv("STRIPE_SECRET_KEY", key)
     monkeypatch.setenv("PUBLIC_BASE_URL", "https://demo.example/")
     oid = confirmed_order(c)

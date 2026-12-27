@@ -273,3 +273,16 @@ def test_meal_keyword_keeps_named_dishes():
     for dish in ["veg dum biryani", "veg manchurian", "dosa"]:
         text = "find spicy vegetarian " + dish
         assert agent.meal_keyword("spicy " + dish, agent.interpret(text)) == dish
+
+
+def test_constrained_meal_and_venue_recommendations(c, providers):
+    calls, _ = providers
+    meal, trace = turn(c, "suggest a vegetarian lunch without dairy under 350")
+    assert trace == ["view_cart", "search_restaurants"] and meal["items"]
+    assert all(
+        i["price"] <= 350 and "dairy" not in i["allergens"] and i["veg_type"] == "veg"
+        for i in meal["items"]
+    )
+    result, trace = turn(c, "order from Missing House 19, whatever they recommend")
+    assert result["kind"] == "blocked" and trace == ["view_cart", "search_restaurants"]
+    assert not calls

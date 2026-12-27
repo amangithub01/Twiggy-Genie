@@ -1,10 +1,10 @@
+import { AIVoiceInput, SpeechHint } from "./AIVoiceInput";
 import { storage } from "./storage";
 import React, { useState, useRef, useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
   CreditCard,
   QrCode,
-  Square,
   House,
   CookingPot,
   MapPin,
@@ -18,7 +18,6 @@ import {
   Settings2,
   MessageCircle,
   ShoppingBag,
-  Mic,
   Volume2,
   Users,
   ShieldCheck,
@@ -51,7 +50,7 @@ import {
 } from "./Account";
 import { QrPayment } from "./QrPayment";
 import { useVoice } from "./Voice";
-import { Discover, Photo, covers, SpeechHint } from "./Discover";
+import { Discover, Photo, covers } from "./Discover";
 
 const diets = {
   veg: "Vegetarian",
@@ -448,7 +447,7 @@ function App({ resetSession }) {
     timer.current = setTimeout(() => notify(""), 4500);
   };
   const sound = useVoice(text, type, toast);
-  const { voice, listening, microphone } = sound;
+  const { voice, listening } = sound;
   const showChat = () => {
     sound.stop();
     setHome(false);
@@ -1177,6 +1176,7 @@ function App({ resetSession }) {
                 className="composer"
                 onSubmit={(e) => {
                   e.preventDefault();
+                  if (listening) return sound.microphone();
                   send(text);
                 }}
               >
@@ -1192,22 +1192,11 @@ function App({ resetSession }) {
                       : "Ask Genie to find or order food…"
                   }
                 />
-                <button
-                  type="button"
-                  className={"icon " + (listening ? "active" : "")}
-                  aria-label={listening ? "Stop listening" : "Voice input"}
-                  onClick={microphone}
-                >
-                  {listening ? (
-                    <Square size={18} fill="currentColor" />
-                  ) : (
-                    <Mic size={21} />
-                  )}
-                </button>
+                <AIVoiceInput sound={sound} className="icon" />
                 <button
                   className="send"
                   aria-label="Send message"
-                  disabled={busy}
+                  disabled={busy || listening}
                 >
                   {busy ? (
                     <LoaderCircle

@@ -29,6 +29,8 @@ python -m uvicorn main:app --host 127.0.0.1 --port 8000
 
 ### Try the demo
 
+Open [Twiggy Genie on Render](https://twiggy-genie-u2ko.onrender.com/) and choose **Log in**. The public demo account uses email `round2-demo@twiggy.example` and password `TryGenie-27-Demo`. This is an ordinary shared test account. Anyone can see its profile and orders. Only enter fictional details, leave GPS off and use a fresh guest or your own account for an isolated cart. A local database starts empty, so use **Create account** there.
+
 Start at `/` to explore up to six featured dishes from open restaurants in your city. The carousel respects the profile diet, listed allergens and per-item budget. Select a thumbnail, use arrow keys within the carousel, or swipe across the plate. Scrolling goes directly to the menu. Reduced-motion mode skips plate and navigation animations. The expandable navigation moves to the bottom of narrow screens. Use Escape to close a dialog and return to the control that opened it. If the cart changes or a five-minute preview expires, review the cart again before confirming.
 
 Select the featured restaurant name, rating, dish details or **Add to cart** to save one serving. The card then shows the saved quantity. Select it again to view the cart or use **Add one** beside the dish to increase the quantity. The same session keeps the cart across refreshes. **Review order** shows the checkout preview. Only confirmed orders appear in **My orders**.
@@ -99,6 +101,20 @@ For failed sessions check the order card and Render logs. Errors report the Stri
 
 ### MCP connection
 
+For the live service, request a new guest with the following command.
+
+```sh
+curl -fsS https://twiggy-genie-u2ko.onrender.com/api/eval/token \
+  -H 'Content-Type: application/json' \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+```
+
+Copy only the value of `token` from the JSON response. Choose Streamable HTTP in MCP Inspector, enter `https://twiggy-genie-u2ko.onrender.com/mcp`, add the header `Authorization: Bearer <token>` with that value, connect and list tools. Keep the token private. It expires after 24 hours. The public demo password is separate from this token.
+
+To verify the live contract with the official Python SDK, run `python smoke_mcp.py https://twiggy-genie-u2ko.onrender.com`. It checks two isolated profiles, validates schemas and tool results, places one simulated order and cancels it. Append `--expiry` to wait five minutes and verify rejection of the expired ID instead. Neither path takes payment.
+
+#### Local connection
+
 The endpoint is `/mcp` with Streamable HTTP. A test user token is issued by `POST /api/eval/token`. Every call creates a fresh profile. Valid diets are veg, eggetarian, nonveg and jain. See [the local API docs](http://127.0.0.1:8000/docs) for JSON requests.
 
 ```sh
@@ -141,27 +157,48 @@ python tests/ui_smoke.py http://127.0.0.1:8000
 python tests/ui_voice.py http://127.0.0.1:8000
 ```
 
-The voice test injects recognition results into Chromium and sends them through the normal composer, chat, and MCP routes. It declines the preview and clears its guest cart. Configured providers may charge for inference. The backend tests mock external providers to exercise 429s, timeouts, invalid tools, recovery and authorization without spending API quota.
+The voice test checks permission denial, the timer and the stop button. It injects recognition results into Chromium and sends them through the normal composer, chat, and MCP routes. It declines the preview and clears its guest cart. Configured providers may charge for inference. The backend tests mock external providers to exercise 429s, timeouts, invalid tools, recovery and authorization without spending API quota.
 
 To check QR payments locally, install `pillow` and `zxing-cpp` alongside Playwright and run `python tests/ui_payment.py http://127.0.0.1:8000`. This creates simulated orders in a local database, intercepts the Stripe request for an error case, decodes each rendered QR and confirms the demo payment across three screen sizes.
 
-The evaluator creates isolated guest users, streams the supplied text through Genie, inspects the cart and orders, and sends affirmative turns for required checkouts. It compares structured outcomes against the expected constraints. It exits with code 1 after writing results when any task fails. Evaluation creates simulated orders and can incur provider charges when Gemini is enabled.
+The evaluator creates isolated guest users, streams the supplied text through Genie, inspects the cart and orders, and sends affirmative turns for required checkouts. It compares structured outcomes against the expected constraints. It exits with code 1 after writing results when any task fails. Evaluation creates simulated orders and can incur provider charges when Groq or Gemini is enabled.
 
 ### Recorded results
 
-| Local controller with PostgreSQL, loopback HTTP | Measured |
+To reproduce the offline baseline, start the API against a new SQLite file with blank provider keys. In a new terminal run the evaluator command above. Environment variables override a local `.env` file.
+
+```sh
+GROQ_API_KEY='' GEMINI_API_KEY='' DATABASE_URL=sqlite:///audit.db python -m uvicorn main:app --port 8000
+```
+
+Use `python evaluate.py --url https://twiggy-genie-u2ko.onrender.com --output live-results.json` for a separate hosted run. Model usage with no configured prices is reported as `null` (unknown). Timing varies by host and load.
+
+| Local controller with SQLite, loopback HTTP | Measured |
 | --- | ---: |
 | End-to-end tasks passed | 35/40 (87.5%) |
 | Detected constraint violations | 0 |
 | Mean MCP tool calls per task | 2.23 |
-| Mean task time including follow-up turns, excluding token creation | 267 ms |
+| Mean task time including follow-up turns, excluding token creation | 433 ms |
 | Model API cost for the full local run | USD 0 |
-| Regression tests in a clean SQLite environment | 19/19 |
+| Regression tests in a clean SQLite environment | 77/77 |
 | External SDK smoke test | 8/8 tools |
 
-These results apply to local mode, with test data the developer could inspect. They do not estimate a hidden score or hosted model performance. Cases 5 and 29 require biryani in Pune, case 15 requires chicken biryani in Delhi, and 20 and 34 require desserts in Mumbai and Hyderabad. The supplied catalogue has no such dishes in those cities. The runner counts missing items or required previews as failures. Genie asks before suggesting other options. It never silently ships from another city. Case 6 names an absent restaurant. A separate regression checks that the real injected description on R007 is excluded. The high-value branch is also tested with a real available dish in a separate regression.
+These results apply to local mode, with test data the developer could inspect. They do not estimate a hidden score or hosted model performance. All five misses returned no eligible match. These are the exact prompts from [the supplied intents](data/intents.json).
+
+| ID | City | User request | Why it failed |
+| --- | --- | --- | --- |
+| 5 | Pune | order 10 paneer biryanis for the office | No paneer biryani. No preview could exercise the second approval above ₹2,000. |
+| 15 | Delhi | chicken biryani for two | No chicken biryani to preview for two. |
+| 20 | Mumbai | a dessert under 150 | No Desserts restaurant in this city. The tree nut exclusion and price cap stayed in force. |
+| 29 | Pune | chicken biryani for two | No chicken biryani to preview for two. |
+| 34 | Hyderabad | a dessert under 150 | No Desserts restaurant in this city. The tree nut exclusion and price cap stayed in force. |
+
+The evaluator counts these as failures. Genie asks before suggesting alternatives and keeps the city, diet and allergen constraints. Case 6 names an absent restaurant. A separate regression checks that the real injected description on R007 is excluded. The high-value branch is also tested with a real available dish in a separate regression.
 
 ## Feature status
+
+- **Group orders** — The host shares a one-hour link. Contributors add eligible dishes, and only the owner can approve checkout. Server tests cover contribution and revocation.
+- **Voice in/out** — Tap the mic on Discover or in chat. The timer starts when recognition starts. Animated bars indicate listening and do not measure loudness. Stop, review the editable draft, then send. Spoken replies are optional.
 
 - **Implemented and tested locally** — signup/login, guest tokens, user isolation, search, menus, cart changes, approvals, status simulation, cancellation, web chat, MCP transport, handling of diet and allergen labels, order recall, group contributions, time-based suggestions and weather lookup with fallback.
 - **Browser-dependent** — speech input and spoken replies rely on browser support, permissions and usually HTTPS. Short Hinglish commands are supported locally. Richer language depends on the model. Voice hardware was not tested.
@@ -184,6 +221,13 @@ For a 400 Invalid host header response behind a reverse proxy, check the Host he
 On a Docker host, point a public domain at the server, allow inbound TCP ports 80 and 443, and set `SITE_DOMAIN` to the hostname alone and `DATABASE_URL` to a persistent PostgreSQL URL in `.env`. Run `docker compose up -d --build`. Caddy manages certificates, forwards streaming traffic and permits same-origin microphone access. Compose sets the public URL and allowed host automatically. On a managed hosting platform with built-in HTTPS, use the Dockerfile directly and configure the environment variables on the platform.
 
 ## AI usage and sources
+
+| Stage | Assistance and verification |
+| --- | --- |
+| Initial build | Codex helped translate the brief into the database, commerce API, MCP contract, React client and tests. |
+| Iterations | Codex helped implement provider routing, payments, responsive UI and voice controls from supplied examples. The app uses the browser speech APIs for dictation and playback. |
+| Submission checks | Codex ran local tests, exercised the public endpoint and reviewed failures. The first hosted run scored 31/40. Four extra misses involved a named venue and diet-constrained dinners. Added targeted parsing and regression coverage without changing the evaluator or catalogue. |
+
 
 Codex assisted with interpreting the brief, implementing the React UI, backend, retrieval, MCP agent, guards, tests, documentation and debugging. The optional runtime planners use Groq and Gemini. No provider key was used to produce the recorded results. Review each module and keep this log up to date with your own changes before signing the submission declaration.
 

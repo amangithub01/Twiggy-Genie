@@ -1,0 +1,69 @@
+.voiceTrigger[aria-pressed="true"] {
+  background: #ffeadc;
+  color: #b43410;
+}
+.voiceTrigger[aria-pressed="true"] svg {
+  animation: voiceTurn 3s linear infinite;
+}
+.voiceStrip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  border: 1px solid #f6d6c4;
+  border-radius: 16px;
+  background: #fff5ed;
+  color: #9a3112;
+  padding: 10px 14px;
+  font-size: 14px;
+  font-weight: 650;
+  margin-bottom: 10px;
+  white-space: nowrap;
+}
+.genie-query .voiceStrip {
+  order: 4;
+  flex-basis: 100%;
+  margin: 0;
+}
+.voiceStrip [role="timer"] {
+  font:
+    600 14px ui-monospace,
+    monospace;
+}
+.voiceWave {
+  display: flex;
+  flex: 1;
+  max-width: 225px;
+  height: 22px;
+  justify-content: center;
+  align-items: center;
+  overflow: hidden;
+  gap: 2px;
+}
+.voiceWave i {
+  flex: none;
+  width: 2px;
+  background: var(--red);
+  border-radius: 4px;
+  animation: voicePulse 0.65s ease-in-out alternate infinite;
+}
+@keyframes voicePulse {
+  from {
+    transform: scaleY(0.2);
+    opacity: 0.65;
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+@keyframes voiceTurn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voiceTrigger[aria-pressed="true"] svg,
+  .voiceWave i {
+    animation: none;
+  }
+}
