@@ -501,14 +501,14 @@ def test_open_ended_and_meal_recommendations(c, prompt):
         ("poha", "poha"),
     ],
 )
-def test_unavailable_dishes_suggest_closest_alternatives(c, prompt, missing_word):
+def test_unavailable_dishes_wait_for_consent(c, prompt, missing_word):
     c.headers.update(token(c, city="Bengaluru", diet="veg", allergens=["peanut"], budget=500))
     reply, trace = turn(c, prompt)
     assert reply["kind"] == "blocked"
     assert "search_restaurants" in trace
     assert missing_word in reply["text"].lower()
     assert "isn’t available" in reply["text"].lower() or "couldn’t find" in reply["text"].lower()
-    assert_grounded_options(reply, diet="veg", allergen="peanut", budget=500)
+    assert not reply.get("items") and "Nothing was added" in reply["text"]
     assert not call(c, "view_cart")["items"]
 
 
@@ -526,7 +526,7 @@ def test_noodles_and_other_options_followup(c):
     missing, _ = turn(c, "noodles")
     assert missing["kind"] == "blocked"
     assert "noodles" in missing["text"].lower()
-    assert_grounded_options(missing, diet="veg", budget=500)
+    assert not missing.get("items")
     more, trace3 = turn(c, "what other options can you show")
     assert more["kind"] == "suggest" and "search_restaurants" in trace3
     assert_grounded_options(more, diet="veg", budget=500)

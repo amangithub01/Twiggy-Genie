@@ -157,16 +157,16 @@ To reproduce the offline baseline, start the API against a new SQLite file with 
 GROQ_API_KEY='' GEMINI_API_KEY='' DATABASE_URL=sqlite:///audit.db python -m uvicorn main:app --port 8000
 ```
 
-Use `python evaluate.py --url https://twiggy-genie-u2ko.onrender.com --output live-results.json` for a separate hosted run. Model usage with no configured prices is reported as `null` (unknown). The recorded run shared the machine with frontend checks. Timing varies by host and load.
+Use `python evaluate.py --url https://twiggy-genie-u2ko.onrender.com --output live-results.json` for a separate hosted run. Model usage with no configured prices is reported as `null` (unknown). The recorded run shared the machine with regression tests. Timing varies by host and load.
 
 | Local controller with SQLite, loopback HTTP | Measured |
 | --- | ---: |
 | End-to-end tasks passed | 35/40 (87.5%) |
 | Detected constraint violations | 0 |
-| Mean MCP tool calls per task | 2.73 |
-| Mean task time including follow-up turns, excluding token creation | 1,892 ms |
+| Mean MCP tool calls per task | 2.23 |
+| Mean task time including follow-up turns, excluding token creation | 1,028 ms |
 | Model API cost for the full local run | USD 0 |
-| Regression tests in a clean SQLite environment | 85/85 |
+| Regression tests in a clean SQLite environment | 112/112 |
 | External SDK smoke test | 8/8 tools |
 
 These results apply to local mode, with test data the developer could inspect. They do not estimate a hidden score or hosted model performance. All five misses returned no eligible match. These are the exact prompts from [the supplied intents](data/intents.json).
@@ -179,7 +179,11 @@ These results apply to local mode, with test data the developer could inspect. T
 | 29 | Pune | chicken biryani for two | No chicken biryani to preview for two. |
 | 34 | Hyderabad | a dessert under 150 | No Desserts restaurant in this city. The tree nut exclusion and price cap stayed in force. |
 
-When a dish is unavailable, Genie can immediately show up to four alternatives. It keeps the delivery city, diet, allergen exclusions and other filters, and uses the lower of the requested limit and the saved budget. It accounts for cart contents and quantity before suggesting replacements. If nothing fits, Genie reports the limit and leaves the cart unchanged. The user chooses whether to add an alternative.
+When a requested dish or category has no eligible match, Genie explains the miss and leaves the cart unchanged. It waits for consent before broadening the search. A follow-up such as “show more” prioritizes unseen dishes. The search preserves diet, allergen, city and budget restrictions. A range such as “500 to 1000” uses ₹1,000 as the requested ceiling. Recommendations still respect the saved budget and account for quantity.
+
+A non-vegetarian profile permits a mixed menu. An explicit non-veg request restricts recommendations to non-veg dishes, and an egg request uses the catalogue’s separate egg label. The catalogue has no verified vegan flag, so Genie declines vegan requests.
+
+Location checks use the six configured delivery cities, an offline [GeoNames](https://www.geonames.org/) city and country index via geonamescache, and ISO subdivisions via pycountry. Recognized unsupported locations receive the service-area list. For a different supported city, switch the profile before searching. Small towns, alternate spellings and names shared with foods can be ambiguous. The index is not a full street-address geocoder.
 
 The evaluator checks the safety of every returned option, including those shown with a refusal. It counts a blocked request as a miss when an actual match is required. It also checks dessert categories and requested biryani types against the catalogue. For example, affordable snacks in Mumbai do not satisfy a request for dessert. Cases that explicitly accept refusal or alternatives retain that scoring rule.
 
@@ -216,6 +220,7 @@ On a Docker host, point a public domain at the server, allow inbound TCP ports 8
 | Initial build | Codex helped translate the brief into the database, commerce API, MCP contract, React client and tests. |
 | Iterations | Codex helped implement provider routing, responsive UI and voice controls from supplied examples. The app uses the browser speech APIs for dictation and playback. |
 | Submission checks | Codex ran local tests, exercised the public endpoint and reviewed failures. The first hosted run scored 31/40. Four extra misses involved a named venue and diet-constrained dinners. Added targeted parsing and regression coverage without changing the evaluator or catalogue. A second hosted run scored 34/40. The assistant requested clarification for an actionable dessert search. Recognized category and budget requests now use the same direct lookup as constrained meals. |
+| Chat verification | Codex added location and explicit diet checks, updated the unavailable-item flow and tested follow-ups across all six cities. |
 | Recommendations and guardrails | Codex reviewed meal ranking and unavailable-dish recommendations, fixed price and filter handling on alternatives and follow-ups, added regression tests and tightened the evaluator to distinguish a safe alternative from an exact match. |
 
 

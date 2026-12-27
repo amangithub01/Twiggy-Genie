@@ -13,8 +13,8 @@ from pydantic import BaseModel, Field
 import llm
 from commerce import can_eat, history
 from groq_planner import Tool
-from retrieval import match
-from storage import Allergen, Diet, Login, RuleError, Session, digest, engine
+from retrieval import destination, match
+from storage import CITIES, Allergen, Diet, Login, RuleError, Session, digest, engine
 
 
 @asynccontextmanager
@@ -72,6 +72,7 @@ def number(text, pattern, default=None):
 def is_other_options(text):
     return bool(
         re.search(
+            r"^(?:another|more|other|show more)(?: please)?$|\b(?:another|more|other)\s+(?:non[ -]?veg|chicken|fish|egg|mutton|seafood)\b|"
             r"\b(?:other|more|different|else|another)\s+(?:options?|dishes?|choices?|suggestions?|food|meals?)\b"
             r"|\b(?:what|show|give|suggest)(?:\s+me)?\s+(?:other|more|else)\b"
             r"|\banything else\b|\bsomething else\b",
@@ -252,6 +253,9 @@ def interpret(t):
         t,
         r"(?:under|below|budget|less than|within|up to|max|₹|rs\.?|upto)\s*₹?\s*(\d+)(?!\d|\s*min)",
     ) or number(t, r"(\d+)\s*(?:rupees|ke andar)")
+    span = re.search(r"(?<!\d)(\d{2,})\s+(?:to\s+)?₹?([1-9]\d{1,})(?!\d|\s*min)", t)
+    if span:
+        price = max(int(span[1]), int(span[2]))
     p = Plan(
         quantity=q,
         max_price=max(1, price) if price else None,
@@ -384,26 +388,52 @@ def interpret(t):
             if " with " in t and "something" not in t.split(" with ")[-1]
             else ""
         )
-    if (
-        p.action in ("find", "order")
-        and not (
-            p.cuisine
-            or p.query
-            or p.max_price
-            or p.max_eta
-            or p.diet
-            or p.min_spice > 1
-            or p.max_spice < 5
-            or p.exclude_allergens
-            or is_open_ended_request(t)
-        )
+    if p.action in ("find", "order") and not (
+        p.cuisine
+        or p.query
+        or p.max_price
+        or p.max_eta
+        or p.diet
+        or p.min_spice > 1
+        or p.max_spice < 5
+        or p.exclude_allergens
+        or is_open_ended_request(t)
     ):
         dish_words = [w for w in re.findall("[a-z]+", t) if w not in STOP_WORDS]
         if 1 <= len(dish_words) <= 4:
             p.query = " ".join(dish_words)
-    if p.action == "find" and is_other_options(t) and not source:
+    if re.search(r"\bnon[ -]?veg(?:etarian)?\b", t) and not source:
+        p.query = re.sub(
+            r"\b(?:non ?veg(?:etarian)?|items?|dishes|options?|another|more|other)\b",
+            "",
+            p.query,
+        ).strip()
+        if p.action == "clarify":
+            p.action = "find"
+    if (
+        not p.query
+        and not p.cuisine
+        and p.action in ("order", "find")
+        and (price or p.diet)
+    ):
+        # An unknown dish plus a price must not become an unrestricted search.
+        words = re.sub(
+            r"\b(?:non[ -]?veg(?:etarian)?|under|below|less than|within|up to|upto|max|budget|at|rs|rupees|to|items?|dishes|options?|another|other|more|veg|vegetarian|jain|spicy|mild|suggest|recommend|breakfast|lunch|dinner|snacks?|meals?|light|available|please)\b",
+            " ",
+            t,
+        )
+        remaining = [w for w in re.findall("[a-z]+", words) if w not in STOP_WORDS]
+        if 1 <= len(remaining) <= 3 and not (
+            p.exclude_allergens
+            or p.max_eta
+            or is_open_ended_request(t)
+            or p.min_spice > 1
+            or p.max_spice < 5
+            or p.min_rating
+        ):
+            p.query = " ".join(remaining)
+    if is_other_options(t) and p.query in ("another", "other", "more", "show more"):
         p.query = ""
-        p.cuisine = ""
     if p.action in ("find", "order") and not (
         p.cuisine
         or p.query
@@ -471,8 +501,8 @@ def meal_keyword(query, base):
     return " ".join(w for w in query.split() if w.lower() not in words)
 
 
-async def plan(text, metrics):
-    base = interpret(text)
+async def plan(text, metrics, base=None):
+    base = base or interpret(text)
     # A named venue recommendation must look up that venue, even if there is
     # no exact match. Avoid guessing another venue or ordering an arbitrary dish.
     if re.search(r"\bfrom [a-z ]+ \d+\b", text) and "recommend" in text:
@@ -726,9 +756,7 @@ def main_course_tier(dish):
     return 1
 
 
-def pick_choices(
-    response, limit=4, exclude_names=(), exclude_id=None, prioritize=None
-):
+def pick_choices(response, limit=4, exclude_names=(), exclude_id=None, prioritize=None):
     excluded = set(exclude_names)
     choices = []
     seen = set()
@@ -762,7 +790,7 @@ def pick_choices(
                 choices.append(i)
                 if len(choices) >= limit:
                     return choices
-    if excluded and len(choices) < min(3, limit):
+    if excluded and not choices:
         for tier in tiers:
             for venue in response["restaurants"]:
                 for i in venue["dishes"]:
@@ -785,68 +813,26 @@ def format_options(dishes):
     )
 
 
-def alternative_hint(query, cuisine):
-    q = (query or "").lower()
-    if any(
-        w in q
-        for w in (
-            "maggi",
-            "noodle",
-            "ramen",
-            "pasta",
-            "macaroni",
-            "spaghetti",
-            "hakka",
-            "momos",
-            "chowmein",
+def wants_nonveg(text):
+    clean = re.sub(
+        r"\b(?:no|without|avoid|allergic to|allergy to) eggs?\b|\beggs?[ -]?(?:free|allergy|nahi|mat)\b",
+        "",
+        text,
+    )
+    return bool(
+        re.search(
+            r"\b(?:non[ -]?veg(?:etarian)?|chicken|mutton|eggs?|fish|seafood|prawns?|crab)\b",
+            clean,
         )
-    ):
-        return {"query": "noodles", "dish_only": True}
-    if any(w in q for w in ("biryani", "pulao", "pulav")):
-        return {"query": "biryani", "dish_only": True}
-    if any(w in q for w in ("poha", "upma", "dosa", "idli", "vada", "uttapam")):
-        return {"cuisine": "South Indian"}
-    if any(
-        w in q
-        for w in (
-            "paneer",
-            "chicken",
-            "mutton",
-            "curry",
-            "butter",
-            "tikka",
-            "naan",
-            "roti",
-            "paratha",
-            "dal",
-            "thali",
-        )
-    ):
-        return {"cuisine": "North Indian"}
-    if any(w in q for w in ("salad", "healthy", "bowl", "oats", "quinoa")):
-        return {"cuisine": "Healthy"}
-    if any(
-        w in q
-        for w in ("chaat", "samosa", "pani puri", "bhel", "pav bhaji", "vada pav")
-    ):
-        return {"cuisine": "Street Food"}
-    if any(
-        w in q
-        for w in (
-            "cake",
-            "ice cream",
-            "brownie",
-            "dessert",
-            "sweet",
-            "jamun",
-            "rasmalai",
-            "kheer",
-        )
-    ):
-        return {"cuisine": "Desserts"}
-    if cuisine:
-        return {"cuisine": cuisine}
-    return None
+    )
+
+
+def requested_type(dish, strict, query):
+    if not strict:
+        return True
+    if "egg" in query.split():
+        return dish["veg_type"] == "egg"
+    return dish["veg_type"] == "nonveg"
 
 
 def recommendation_limit(spec, profile):
@@ -896,22 +882,54 @@ async def dialogue(t, p, state, call, metrics):
         )
 
     pending = state.pop("pending", None)
+    place = destination(t)
+    if not place and is_other_options(t):
+        place = state.get("unsupported")
+    state.pop("unsupported", None)
+    if place and place != p["city"]:
+        state["unsupported"] = place
+        state.pop("alternatives", None)
+        state["choices"] = []
+        if place in CITIES:
+            return ask(
+                f"Your delivery city is {p['city']}. Switch your profile to {place} to search there. Nothing was added."
+            )
+        return answer(
+            f"No Twiggy restaurants currently serve {place}. Supported cities are {', '.join(sorted(CITIES))}. Nothing was added.",
+            "blocked",
+        )
+    if place == p["city"]:
+        t = re.sub(
+            r"\b(?:(?:in|near|from|at)\s+)?" + re.escape(place.lower()) + r"\b", "", t
+        ).strip()
+    if re.search(r"\bvegan\b", t):
+        state["choices"] = []
+        state.pop("alternatives", None)
+        state["vegan"] = True
+        return answer(
+            "I can’t verify vegan ingredients in this catalogue. Nothing was added.",
+            "blocked",
+        )
+    if is_other_options(t) and state.get("vegan"):
+        return answer("I can’t verify vegan ingredients. Nothing was added.", "blocked")
+    state.pop("vegan", None)
+    strict = wants_nonveg(t)
     alternatives = state.pop("alternatives", None)
     other_options = is_other_options(t)
     if (
         alternatives
         and not pending
         and (
-            t in ("yes", "yes please", "haan", "haan ji", "sure", "ok", "okay", "please")
+            t
+            in ("yes", "yes please", "haan", "haan ji", "sure", "ok", "okay", "please")
             or other_options
         )
     ):
+        strict |= state.get("nonveg_only", False)
         if other_options:
             refined = interpret(t)
             keep_filters(refined, alternatives)
-            alternatives = refined.model_dump() | {
-                "action": "find", "query": "", "cuisine": ""
-            }
+            alternatives = refined.model_dump() | {"action": "find"}
         t = "suggest food"
     else:
         alternatives = None
@@ -993,7 +1011,7 @@ async def dialogue(t, p, state, call, metrics):
             return ask("Which item should I remove?")
         await call("add_to_cart", dish_id=hits[0]["id"], mode="remove")
         return answer("Removed " + hits[0]["name"] + ".")
-    if "usual" in t or t in ("reorder", "repeat last order"):
+    if ("usual" in t or t in ("reorder", "repeat last order")) and not strict:
         old = next((o for o in history() if o["status"] != "CANCELLED"), None)
         if not old:
             return ask("No past meals yet. What would you like to try?")
@@ -1043,12 +1061,47 @@ async def dialogue(t, p, state, call, metrics):
 
     if requested is not None:
         return await set_quantity(requested)
-    spec = Plan(**alternatives) if alternatives else await plan(t, metrics)
-    if other_options and not alternatives and state.get("preferences"):
-        if isinstance(spec, Tool):
-            spec = interpret(t)
-        spec.action = "find"
-        keep_filters(spec, state["preferences"])
+    if alternatives:
+        spec = Plan(**alternatives)
+    else:
+        parsed = interpret(t)
+        spec = await plan(t, metrics, parsed)
+        range_only = re.fullmatch(r"₹?\d{2,}\s+(?:to\s+)?₹?\d{2,}(?: rupees)?", t)
+        if range_only:
+            old = state.get("preferences", {})
+            strict |= state.get("nonveg_only", False)
+            spec = Plan(**(old | {"action": "find", "max_price": parsed.max_price}))
+            other_options = True
+        elif other_options:
+            spec = parsed
+            spec.action = "find"
+            previous = state.get("preferences")
+            if previous:
+                strict |= state.get("nonveg_only", False)
+                keep_filters(spec, previous)
+                if re.fullmatch(r"(?:another|more|other|show more)(?: please)?", t):
+                    spec.query = previous["query"]
+                    spec.cuisine = previous["cuisine"]
+        elif (
+            strict
+            or parsed.cuisine
+            or (
+                parsed.query
+                and parsed.action in ("find", "order")
+                and not isinstance(spec, Tool)
+            )
+        ):
+            # Never let a model replace an explicit dish with a broader search.
+            if isinstance(spec, Tool) or strict or parsed.action == "find":
+                spec = parsed
+            else:
+                spec.query = parsed.query
+                spec.cuisine = parsed.cuisine
+            if strict and spec.action == "clarify":
+                spec.action = "find"
+    if isinstance(spec, Plan) and spec.action == "swap":
+        strict |= state.get("nonveg_only", False)
+    state["nonveg_only"] = strict
     if isinstance(spec, Tool):
         # Dispatch through this user's MCP client. A model can request a preview
         # but the explicit approval branch above is the only path to place_order.
@@ -1129,10 +1182,12 @@ async def dialogue(t, p, state, call, metrics):
     elif spec.action == "find":
         args["max_price"] = cap // spec.quantity
     response = await call("search_restaurants", **args)
+    for venue in response["restaurants"]:
+        venue["dishes"] = [
+            d for d in venue["dishes"] if requested_type(d, strict, spec.query)
+        ]
     exclude_names = (
-        set(state.get("seen_choices", []))
-        if (other_options or alternatives)
-        else set()
+        set(state.get("seen_choices", [])) if (other_options or alternatives) else set()
     )
     exclude_id = lines[0]["id"] if spec.action == "swap" else None
     meal_priority = (
@@ -1143,6 +1198,19 @@ async def dialogue(t, p, state, call, metrics):
         and re.search(r"\b(lunch|dinner)\b", t)
         else None
     )
+    # Exhaust unseen base names first, then unseen variants of the same dish.
+    seen_ids = set(state.get("seen_ids", [])) if exclude_names else set()
+    fresh = [
+        d
+        for v in response["restaurants"]
+        for d in v["dishes"]
+        if d["id"] not in seen_ids and d["id"] != exclude_id
+    ]
+    if seen_ids and fresh:
+        for v in response["restaurants"]:
+            v["dishes"] = [d for d in v["dishes"] if d["id"] not in seen_ids]
+    elif not fresh:
+        seen_ids.clear()
     choices = pick_choices(
         response,
         limit=4,
@@ -1152,6 +1220,7 @@ async def dialogue(t, p, state, call, metrics):
     )
     state["choices"] = [i["id"] for i in choices]
     if not choices:
+        state.pop("seen_choices", None)
         alt_spec = spec.model_dump() | {
             "action": "find",
             "query": "",
@@ -1170,8 +1239,26 @@ async def dialogue(t, p, state, call, metrics):
             "egg": ["egg"],
             "shellfish": ["prawn", "crab"],
             "peanut": ["peanut"],
-            "dairy": ["paneer", "butter", "cheese", "milk", "custard", "rasmalai", "jamun"],
-            "gluten": ["naan", "roti", "paratha", "bhature", "pasta", "noodles", "brownie", "pav", "dabeli"],
+            "dairy": [
+                "paneer",
+                "butter",
+                "cheese",
+                "milk",
+                "custard",
+                "rasmalai",
+                "jamun",
+            ],
+            "gluten": [
+                "naan",
+                "roti",
+                "paratha",
+                "bhature",
+                "pasta",
+                "noodles",
+                "brownie",
+                "pav",
+                "dabeli",
+            ],
             "soy": ["soy", "manchurian", "fried rice", "noodles", "chilli"],
         }.items():
             if allergen in avoid and any(word in spec.query.lower() for word in terms):
@@ -1187,49 +1274,12 @@ async def dialogue(t, p, state, call, metrics):
             )
         ):
             reason = f"I won’t add that because of your {p['diet']} diet."
-        if re.search(r"\bfrom ", t):
-            return answer(
-                reason + " Nothing was added. Would you like me to show other options?",
-                "blocked",
-            )
-        # Only the dish or cuisine may change. Retain every other search filter
-        # and convert the total cap to a per-serving limit, even when it is zero.
-        alt_base = {k: v for k, v in args.items() if k not in ("query", "cuisine")}
-        alt_base["max_price"] = max(0, cap - spent) // spec.quantity
-        alt_base["dish_only"] = True
-        alt_choices = []
-        hint = alternative_hint(spec.query, spec.cuisine)
-        # A category-only request has already searched that category. If
-        # the original search was broad, repeating it cannot yield new matches.
-        if hint and spec.query and alt_base["max_price"]:
-            hint_res = await call("search_restaurants", **{**alt_base, **hint})
-            alt_choices = pick_choices(hint_res, limit=4, exclude_id=exclude_id)
-        if (
-            len(alt_choices) < 4
-            and (spec.query or spec.cuisine)
-            and alt_base["max_price"]
-        ):
-            broad_res = await call("search_restaurants", **alt_base)
-            seen_alt = {i["name"].split(" (")[0] for i in alt_choices}
-            for item_choice in pick_choices(
-                broad_res, limit=4, exclude_names=seen_alt, exclude_id=exclude_id
-            ):
-                if item_choice["name"].split(" (")[0] not in seen_alt:
-                    alt_choices.append(item_choice)
-                if len(alt_choices) >= 4:
-                    break
-        if alt_choices:
-            state["choices"] = [i["id"] for i in alt_choices]
-            state["seen_choices"] = [i["name"].split(" (")[0] for i in alt_choices]
-            return answer(
-                f"{reason} Nothing was added. Closest eligible alternatives in {p['city']}: {format_options(alt_choices)}. Would you like me to show other options?",
-                "blocked",
-                items=alt_choices,
-            )
-        detail = f"{reason} " if spec.query else ""
+        category = "non-veg " if strict else ""
+        label = spec.query or spec.cuisine or "dishes"
         return answer(
-            f"{detail}No eligible options fit under ₹{cap} in {p['city']}. Nothing was added.",
+            f"{reason} No restaurant in {p['city']} offers eligible {category}{label} within ₹{cap} under these filters. Nothing was added. Would you like other options?",
             "blocked",
+            items=[],
         )
     first = choices[0]
     if spec.action in ("order", "swap"):
@@ -1240,18 +1290,21 @@ async def dialogue(t, p, state, call, metrics):
             replace_dish_id=lines[0]["id"] if spec.action == "swap" else None,
         )
         return await review()
-    state["seen_choices"] = [i["name"].split(" (")[0] for i in choices]
+    state["seen_ids"] = sorted(seen_ids.union(state["choices"]))
+    state["seen_choices"] = sorted(
+        exclude_names | {i["name"].split(" (")[0] for i in choices}
+    )
     summary = format_options(choices)
     hinglish = any(
         w in t.split()
         for w in ["bhai", "chahiye", "kuch", "dikhao", "kya", "khana", "batao"]
     )
     if hinglish:
-        text_out = (
-            f"Yeh options {p['city']} mein aapki preferences se match karte hain: {summary}."
-        )
+        text_out = f"Yeh options {p['city']} mein aapki preferences se match karte hain: {summary}."
     elif alternatives or other_options:
         text_out = f"Here are other eligible options in {p['city']}: {summary}."
     else:
-        text_out = f"Here are {len(choices)} eligible options in {p['city']}: {summary}."
+        text_out = (
+            f"Here are {len(choices)} eligible options in {p['city']}: {summary}."
+        )
     return answer(text_out, "suggest", items=choices)

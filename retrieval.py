@@ -49,3 +49,120 @@ def match(text):
                 if similarity > score:
                     best, score = name, similarity
     return best if score >= 0.68 else ""
+
+
+def normalized(text):
+    import unicodedata
+
+    plain = unicodedata.normalize("NFKD", text.casefold())
+    return " ".join(
+        re.findall(
+            r"[^\W\d_]+", "".join(c for c in plain if not unicodedata.combining(c))
+        )
+    )
+
+
+@lru_cache(maxsize=1)
+def place_names():
+    """Offline GeoNames cities and ISO country/subdivision names."""
+    import geonamescache
+    import pycountry
+
+    cache = geonamescache.GeonamesCache()
+    names = {normalized(c["name"]) for c in cache.get_cities().values()}
+    names.update(normalized(c["name"]) for c in cache.get_countries().values())
+    names.update(normalized(s.name) for s in pycountry.subdivisions)
+    names.update({"usa", "uk", "uae", "us", "united states of america"})
+    return names
+
+
+def destination(text):
+    from storage import CITIES
+
+    aliases = {
+        "bangalore": "Bengaluru",
+        "bombay": "Mumbai",
+        "madras": "Chennai",
+        "new delhi": "Delhi",
+    }
+    aliases.update({name.lower(): name for name in CITIES})
+    words = normalized(text).split()
+    names = place_names()
+    # Place names can also be food names, adjectives or ordinary verbs.
+    ambiguous = {
+        "best",
+        "than",
+        "time",
+        "haan",
+        "buy",
+        "same",
+        "nice",
+        "vada",
+        "puri",
+        "south",
+        "north",
+        "can",
+        "union",
+        "pop",
+        "split",
+        "us",
+        "orange",
+        "mobile",
+        "reading",
+        "bath",
+        "turkey",
+    }
+    supported = None
+    for pos in range(len(words)):
+        for size in range(min(6, len(words) - pos), 0, -1):
+            name = " ".join(words[pos : pos + size])
+            if name in aliases:
+                if supported and supported != aliases[name]:
+                    return "multiple locations"
+                supported = aliases[name]
+                break
+            explicit = pos and words[pos - 1] in {
+                "in",
+                "near",
+                "around",
+                "to",
+                "from",
+                "at",
+            }
+            if len(name) < 3 and name not in {"uk", "us"}:
+                continue
+            if name in ambiguous and not explicit and words != [name]:
+                continue
+            if name in names:
+                return name.title()
+    if not supported:
+        # Catch small towns absent from the gazetteer in explicit delivery phrases.
+        loc = re.search(r"\b(?:in|near|deliver(?:y)? to|located at)\s+([a-z]+)\b", text)
+        if loc and loc[1] not in {
+            "a",
+            "an",
+            "the",
+            "my",
+            "this",
+            "your",
+            "our",
+            "any",
+            "under",
+            "less",
+            "about",
+            "half",
+            "r",
+            "me",
+            "veg",
+            "non",
+            "budget",
+            "minutes",
+            "cart",
+            "stock",
+            "mind",
+            "total",
+            "rupees",
+            "rs",
+        }:
+            return loc[1].title()
+    return supported
