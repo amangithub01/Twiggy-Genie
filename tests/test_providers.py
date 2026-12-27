@@ -286,3 +286,13 @@ def test_constrained_meal_and_venue_recommendations(c, providers):
     result, trace = turn(c, "order from Missing House 19, whatever they recommend")
     assert result["kind"] == "blocked" and trace == ["view_cart", "search_restaurants"]
     assert not calls
+
+
+def test_budgeted_category_is_searchable_without_clarification(c, providers):
+    calls, _ = providers
+    reply, trace = turn(c, "a dessert under 150")
+    assert trace == ["view_cart", "search_restaurants"] and not calls
+    assert reply["kind"] == "suggest" and reply["items"]
+    assert all(
+        i["price"] <= 150 and "peanut" not in i["allergens"] for i in reply["items"]
+    )

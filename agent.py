@@ -254,10 +254,12 @@ async def plan(text, metrics):
     # Only skip inference if every term is already represented by the parser.
     if (
         base.action == "find"
-        and base.diet
         and base.max_price
         and not base.query
-        and re.search(r"\b(?:breakfast|lunch|dinner|meal)\b", text)
+        and (
+            base.cuisine
+            or (base.diet and re.search(r"\b(?:breakfast|lunch|dinner|meal)\b", text))
+        )
     ):
         known = {
             "a",
@@ -280,6 +282,9 @@ async def plan(text, metrics):
             "vegetarian",
             "jain",
         }
+        if base.cuisine:
+            known.update(base.cuisine.lower().split())
+            known.update(("food", base.cuisine.lower().removesuffix("s")))
         if base.exclude_allergens:
             known.update(("without", "avoid", "no", *base.exclude_allergens))
         if set(re.findall("[a-z]+", text)) <= known:

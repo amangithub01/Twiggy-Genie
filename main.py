@@ -177,7 +177,11 @@ class Signup(Credentials):
 @app.get("/api/health")
 def health():
     # No network probes or billed generations.
-    return {"ok": True, **llm.health()}
+    status = {"ok": True, **llm.health()}
+    revision = os.getenv("RENDER_GIT_COMMIT", "")
+    if len(revision) == 40 and all(c in "0123456789abcdef" for c in revision):
+        status["revision"] = revision[:12]
+    return status
 
 
 @app.post("/api/eval/token")

@@ -79,7 +79,7 @@ Set keys in the backend environment and redeploy. You can omit both model variab
 2. A rate limit, timeout, API error or unusable tool response triggers Gemini when configured. Gemini has a six-second overall deadline. Flash-Lite uses [MINIMAL thinking](https://ai.google.dev/gemini-api/docs/thinking), the lowest supported setting. Models in the 2.5 Flash family use a zero thinking budget.
 3. If no provider succeeds, local rules and catalogue matching continue the conversation. Numeric edits, approvals, cancellations and other direct commands normally skip inference. Provider fallback happens before any proposed cart mutation. A confirmation still requires a live preview and explicit consent.
 
-Check `/api/health` for `preferred_provider`, `active_provider`, `active_model` and `last_error`. The active provider is null before a configured planner runs. The last error is a classified diagnostic retained across recovery. No prompt, key or raw error body is returned. Each response also carries its own `metrics.mode` and, when applicable, `metrics.fallback_from`. See [Render diagnostics](DEPLOY.md#provider-verification-on-render).
+Render exposes the deployed commit prefix as `revision` when available. Check `/api/health` for `preferred_provider`, `active_provider`, `active_model` and `last_error`. The active provider is null before a configured planner runs. The last error is a classified diagnostic retained across recovery. No prompt, key or raw error body is returned. Each response also carries its own `metrics.mode` and, when applicable, `metrics.fallback_from`. See [Render diagnostics](DEPLOY.md#provider-verification-on-render).
 
 ### Voice on desktop and mobile
 
@@ -180,7 +180,7 @@ Use `python evaluate.py --url https://twiggy-genie-u2ko.onrender.com --output li
 | Mean MCP tool calls per task | 2.23 |
 | Mean task time including follow-up turns, excluding token creation | 433 ms |
 | Model API cost for the full local run | USD 0 |
-| Regression tests in a clean SQLite environment | 77/77 |
+| Regression tests in a clean SQLite environment | 78/78 |
 | External SDK smoke test | 8/8 tools |
 
 These results apply to local mode, with test data the developer could inspect. They do not estimate a hidden score or hosted model performance. All five misses returned no eligible match. These are the exact prompts from [the supplied intents](data/intents.json).
@@ -226,7 +226,7 @@ On a Docker host, point a public domain at the server, allow inbound TCP ports 8
 | --- | --- |
 | Initial build | Codex helped translate the brief into the database, commerce API, MCP contract, React client and tests. |
 | Iterations | Codex helped implement provider routing, payments, responsive UI and voice controls from supplied examples. The app uses the browser speech APIs for dictation and playback. |
-| Submission checks | Codex ran local tests, exercised the public endpoint and reviewed failures. The first hosted run scored 31/40. Four extra misses involved a named venue and diet-constrained dinners. Added targeted parsing and regression coverage without changing the evaluator or catalogue. |
+| Submission checks | Codex ran local tests, exercised the public endpoint and reviewed failures. The first hosted run scored 31/40. Four extra misses involved a named venue and diet-constrained dinners. Added targeted parsing and regression coverage without changing the evaluator or catalogue. A second hosted run scored 34/40. The assistant requested clarification for an actionable dessert search. Recognized category and budget requests now use the same direct lookup as constrained meals. |
 
 
 Codex assisted with interpreting the brief, implementing the React UI, backend, retrieval, MCP agent, guards, tests, documentation and debugging. The optional runtime planners use Groq and Gemini. No provider key was used to produce the recorded results. Review each module and keep this log up to date with your own changes before signing the submission declaration.
