@@ -296,3 +296,25 @@ def test_budgeted_category_is_searchable_without_clarification(c, providers):
     assert all(
         i["price"] <= 150 and "peanut" not in i["allergens"] for i in reply["items"]
     )
+
+
+def test_llm_cannot_downgrade_open_ended_recommendation_to_clarify(c, providers):
+    calls, replies = providers
+    replies.extend(
+        [
+            groq(action="clarify"),
+            groq(action="find", query="dinner"),
+        ]
+    )
+    for prompt in ("for dinner what should I eat", "what other options can you show"):
+        reply, trace = turn(c, prompt)
+        assert reply["kind"] == "suggest"
+        assert trace == ["view_cart", "search_restaurants"]
+        assert 3 <= len(reply["items"]) <= 4
+        assert all(
+            item["veg_type"] == "veg"
+            and "peanut" not in item["allergens"]
+            and item["price"] <= 500
+            for item in reply["items"]
+        )
+    assert len(calls) == 2

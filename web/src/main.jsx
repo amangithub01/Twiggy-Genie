@@ -606,6 +606,7 @@ function App({ resetSession }) {
     );
   async function send(msg) {
     if (!msg.trim() || busy) return;
+    const spokenInput = sound.consumeMicSubmit(msg);
     sound.stop();
     sound.dismiss();
     showChat();
@@ -627,7 +628,7 @@ function App({ resetSession }) {
         }
         if (e.result) {
           patch(e.result);
-          if (voice) sound.read(e.result.text);
+          if (voice || spokenInput) sound.read(e.result.text);
         }
       });
       await refresh();

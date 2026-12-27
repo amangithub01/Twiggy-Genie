@@ -726,3 +726,91 @@ def test_qr_switch_closes_abandoned_stripe_checkout(c, monkeypatch):
     assert call(c, "payments/qr/confirm", order_id=oid)["method"] == "qr_demo"
     assert session.status == "expired"
     assert not c.get("/api/me").json()["stripe"]["paid"]
+
+
+def assert_grounded_options(reply, *, diet="veg", allergen=None, budget=500):
+    items = reply.get("items") or []
+    assert 3 <= len(items) <= 4
+    for item in items:
+        if diet in ("veg", "jain"):
+            assert item["veg_type"] == "veg"
+        if diet == "jain":
+            assert item["jain_friendly"]
+        if allergen:
+            assert allergen not in item["allergens"]
+        if budget is not None:
+            assert item["price"] <= budget
+        assert item["name"] in reply["text"]
+        assert item["restaurant"] in reply["text"]
+        assert f"₹{item['price']}" in reply["text"]
+        assert f"{item['eta']} min" in reply["text"]
+    assert "What would you like to eat" not in reply["text"]
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "for dinner what should I eat",
+        "recommend something good",
+        "what other options can you show",
+    ],
+)
+def test_open_ended_and_meal_recommendations(c, prompt):
+    c.headers.update(token(c, city="Bengaluru", diet="veg", allergens=["peanut"], budget=450))
+    reply, trace = turn(c, prompt)
+    assert reply["kind"] == "suggest"
+    assert "search_restaurants" in trace
+    assert_grounded_options(reply, diet="veg", allergen="peanut", budget=450)
+    assert not call(c, "view_cart")["items"]
+    assert turn(c, "something nice")[0]["kind"] == "clarify"
+
+
+@pytest.mark.parametrize(
+    ("prompt", "missing_word"),
+    [
+        ("can I have a pasta", "pasta"),
+        ("maggi noodles", "maggi"),
+        ("poha", "poha"),
+    ],
+)
+def test_unavailable_dishes_suggest_closest_alternatives(c, prompt, missing_word):
+    c.headers.update(token(c, city="Bengaluru", diet="veg", allergens=["peanut"], budget=500))
+    reply, trace = turn(c, prompt)
+    assert reply["kind"] == "blocked"
+    assert "search_restaurants" in trace
+    assert missing_word in reply["text"].lower()
+    assert "isn’t available" in reply["text"].lower() or "couldn’t find" in reply["text"].lower()
+    assert_grounded_options(reply, diet="veg", allergen="peanut", budget=500)
+    assert not call(c, "view_cart")["items"]
+
+
+def test_noodles_and_other_options_followup(c):
+    c.headers.update(token(c, city="Bengaluru", diet="veg", budget=500))
+    first, trace1 = turn(c, "noodles")
+    assert first["kind"] == "suggest" and "search_restaurants" in trace1
+    assert any("noodles" in item["name"].lower() for item in first["items"])
+    followup, trace2 = turn(c, "what other options can you show")
+    assert followup["kind"] == "suggest" and "search_restaurants" in trace2
+    assert_grounded_options(followup, diet="veg", budget=500)
+    assert all("noodles" not in item["name"].lower() for item in followup["items"])
+
+    c.headers.update(token(c, city="Hyderabad", diet="veg", budget=500))
+    missing, _ = turn(c, "noodles")
+    assert missing["kind"] == "blocked"
+    assert "noodles" in missing["text"].lower()
+    assert_grounded_options(missing, diet="veg", budget=500)
+    more, trace3 = turn(c, "what other options can you show")
+    assert more["kind"] == "suggest" and "search_restaurants" in trace3
+    assert_grounded_options(more, diet="veg", budget=500)
+    assert not call(c, "view_cart")["items"]
+
+
+def test_dinner_prefers_main_courses_over_desserts_and_snacks(c):
+    import agent
+
+    c.headers.update(token(c, city="Bengaluru", diet="veg", allergens=[], budget=500))
+    reply, trace = turn(c, "what can I eat for dinner")
+    assert reply["kind"] == "suggest" and "search_restaurants" in trace
+    assert_grounded_options(reply, diet="veg", budget=500)
+    assert all(agent.main_course_tier(item) == 0 for item in reply["items"])
+    assert not call(c, "view_cart")["items"]

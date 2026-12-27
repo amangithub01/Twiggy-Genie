@@ -3,13 +3,20 @@ import { useRef, useState, useEffect } from "react";
 
 export function useVoice(text, type, toast) {
   const current = useRef(null),
+    micDraft = useRef(false),
+    latestText = useRef(text),
     [listening, setListening] = useState(false);
+  latestText.current = text;
   const [voice, setVoice] = useState(
     () => storage.getItem("genie-read") === "yes",
   );
   const [started, setStarted] = useState(null);
   const [problem, setProblem] = useState("");
+  useEffect(() => {
+    if (!text.trim() && !listening) micDraft.current = false;
+  }, [text, listening]);
   function read(text) {
+    if (!text || !text.trim()) return false;
     const engine = window.speechSynthesis;
     if (!engine || !window.SpeechSynthesisUtterance) {
       toast("Read aloud is unavailable in this browser. Try Chrome or Safari.");
@@ -78,13 +85,13 @@ export function useVoice(text, type, toast) {
         if (current.current === rec) setStarted(performance.now());
       };
       rec.onresult = (e) => {
-        if (current.current === rec)
-          type(
-            [text, ...Array.from(e.results, (r) => r[0].transcript)]
-              .join(" ")
-              .trim()
-              .slice(0, 600),
-          );
+        if (current.current !== rec) return;
+        const next = [text, ...Array.from(e.results, (r) => r[0].transcript)]
+          .join(" ")
+          .trim()
+          .slice(0, 600);
+        if (next) micDraft.current = true;
+        type(next);
       };
       rec.onend = () => {
         if (current.current === rec) {
@@ -128,6 +135,13 @@ export function useVoice(text, type, toast) {
     },
     [],
   );
+  function consumeMicSubmit(submittedText) {
+    const fromMic =
+      micDraft.current &&
+      submittedText.trim() === (latestText.current || "").trim();
+    micDraft.current = false;
+    return fromMic;
+  }
   return {
     read,
     toggle,
@@ -136,6 +150,7 @@ export function useVoice(text, type, toast) {
     started,
     microphone,
     stop,
+    consumeMicSubmit,
     problem,
     dismiss: () => setProblem(""),
   };
