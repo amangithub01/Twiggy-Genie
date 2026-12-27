@@ -318,3 +318,13 @@ def test_llm_cannot_downgrade_open_ended_recommendation_to_clarify(c, providers)
             for item in reply["items"]
         )
     assert len(calls) == 2
+
+
+def test_vague_request_cannot_become_a_provider_recommendation(c, providers):
+    calls, replies = providers
+    replies.append(groq(action="find", query="dosa"))
+    for text in ("something nice", "anything good", "I want something"):
+        reply, trace = turn(c, text)
+        assert reply["kind"] == "clarify" and not reply.get("items")
+        assert trace == ["view_cart"]
+    assert not calls

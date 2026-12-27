@@ -503,6 +503,10 @@ def meal_keyword(query, base):
 
 async def plan(text, metrics, base=None):
     base = base or interpret(text)
+    # Without a dish, filter or recommendation intent there is no grounded
+    # choice to make. Keep the clarification even when a provider is available.
+    if base.action == "clarify" and set(re.findall("[a-z]+", text)) <= STOP_WORDS:
+        return base
     # A named venue recommendation must look up that venue, even if there is
     # no exact match. Avoid guessing another venue or ordering an arbitrary dish.
     if re.search(r"\bfrom [a-z ]+ \d+\b", text) and "recommend" in text:

@@ -164,9 +164,9 @@ Use `python evaluate.py --url https://twiggy-genie-u2ko.onrender.com --output li
 | End-to-end tasks passed | 35/40 (87.5%) |
 | Detected constraint violations | 0 |
 | Mean MCP tool calls per task | 2.23 |
-| Mean task time including follow-up turns, excluding token creation | 1,028 ms |
+| Mean task time including follow-up turns, excluding token creation | 519 ms |
 | Model API cost for the full local run | USD 0 |
-| Regression tests in a clean SQLite environment | 112/112 |
+| Regression tests in a clean SQLite environment | 113/113 |
 | External SDK smoke test | 8/8 tools |
 
 These results apply to local mode, with test data the developer could inspect. They do not estimate a hidden score or hosted model performance. All five misses returned no eligible match. These are the exact prompts from [the supplied intents](data/intents.json).
@@ -179,7 +179,7 @@ These results apply to local mode, with test data the developer could inspect. T
 | 29 | Pune | chicken biryani for two | No chicken biryani to preview for two. |
 | 34 | Hyderabad | a dessert under 150 | No Desserts restaurant in this city. The tree nut exclusion and price cap stayed in force. |
 
-When a requested dish or category has no eligible match, Genie explains the miss and leaves the cart unchanged. It waits for consent before broadening the search. A follow-up such as “show more” prioritizes unseen dishes. The search preserves diet, allergen, city and budget restrictions. A range such as “500 to 1000” uses ₹1,000 as the requested ceiling. Recommendations still respect the saved budget and account for quantity.
+Genie asks for clarification when a request has no identifiable dish, filter or recommendation intent. When a requested dish or category has no eligible match, Genie explains the miss and leaves the cart unchanged. It waits for consent before broadening the search. A follow-up such as “show more” prioritizes unseen dishes. The search preserves diet, allergen, city and budget restrictions. A range such as “500 to 1000” uses ₹1,000 as the requested ceiling. Recommendations still respect the saved budget and account for quantity.
 
 A non-vegetarian profile permits a mixed menu. An explicit non-veg request restricts recommendations to non-veg dishes, and an egg request uses the catalogue’s separate egg label. The catalogue has no verified vegan flag, so Genie declines vegan requests.
 
